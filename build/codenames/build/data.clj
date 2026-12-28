@@ -4,6 +4,7 @@
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [codenames.build.letters :as letters]
             [codenames.vectors :as vectors]
             [codenames.words :as words])
   (:import (java.io OutputStream)
@@ -230,6 +231,7 @@
     (with-open [out (io/output-stream (io/file dir "vectors.bin"))]
       (.write out ^bytes data))
     (spit (io/file dir "vocab.json") (json/write-str vocab))
+    (letters/write! (io/file dir "letters.json"))
     (println (count (:cards vocab)) "cards," (count (:clues vocab)) "clue words,"
              (:suggestable vocab) "suggestable,"
              (transduce (map (comp count :phrases)) + (:cards vocab)) "phrases,"

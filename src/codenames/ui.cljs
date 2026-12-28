@@ -76,13 +76,14 @@
       [:svg.thread {:viewBox (str "0 0 " columns " " rows) :preserveAspectRatio "none" :aria-hidden "true"}
        [:polyline {:points (points (sort indices))}]])))
 
-(defn- card-view [{:keys [editing board] :as state} linked i {:keys [word owner revealed?]}]
+(defn- card-view [{:keys [editing board screenshot] :as state} linked i {:keys [word owner revealed?]}]
   (let [brush (active-brush state)]
     [:div {:replicant/key i
            :class ["card"
                    (team-colour board owner)
                    (when revealed? "revealed")
-                   (when (contains? linked i) "linked")]}
+                   (when (contains? linked i) "linked")
+                   (when (contains? (:unsure screenshot) i) "unsure")]}
      (if (= :words editing)
        [:input {:value        word
                 :list         "known-words"
@@ -104,6 +105,40 @@
      (map-indexed (partial card-view state (set linked)) cards)
      (when (seq linked)
        ((thread cards columns) linked))]))
+
+(def ^:private problem-text
+  {:mode          "No opponent's score was visible, so this was read as a game against the assassin. Check the game type."
+   :team          "Your team wasn't clear. Check it."
+   :not-your-turn "It didn't look like your turn."
+   :clue          "The clue wasn't found. Type it in."
+   :clue-count    "The clue's number wasn't clear. Check it."})
+
+(defn- screenshot-text [{:keys [error rows columns problems unsure]}]
+  (case error
+    nil            (->> (cond-> (into [] (keep problem-text) (sort problems))
+                          (seq unsure) (conj (if (= 1 (count unsure))
+                                               "Check the outlined word."
+                                               "Check the outlined words.")))
+                        (into ["Screenshot read."])
+                        (str/join " "))
+    :no-board      "No board was found in that picture. Use a full screenshot with all the cards showing."
+    :odd-board     (str "Only part of a board was found (" columns " across, " rows
+                        " down). Use a full screenshot with nothing covering the cards.")
+    :not-a-picture "That file couldn't be opened as a picture. Use a PNG or JPEG."
+    "The screenshot couldn't be read. Try again, or type the words in."))
+
+(defn- screenshot-reader [{:keys [status] {:keys [reading? error problems] :as screenshot} :screenshot}]
+  [:div.screenshot
+   [:label {:class ["read" (when (or reading? (not= :ready status)) "waiting")]}
+    (if reading? "Reading…" "Read a screenshot")
+    [:input {:type     "file"
+             :accept   "image/*"
+             :disabled (or reading? (not= :ready status))
+             :on       {:change [:read-screenshot]}}]]
+   [:p {:role "status"}
+    (if (and screenshot (not reading?) (or error problems))
+      (screenshot-text screenshot)
+      "You can also paste a picture or drop it on the page.")]])
 
 (defn- filling [{:keys [paste pastes status]}]
   [:div.filling
@@ -189,6 +224,7 @@
    (settings state)
    [:div.table
     [:section.play {:aria-label "Board"}
+     (screenshot-reader state)
      (toolbar state)
      (board-view state)
      (filling state)]

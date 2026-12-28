@@ -69,9 +69,17 @@ select, textarea, .given input { background: var(--paper); color: var(--ink); bo
 .card button:focus-visible, .card input:focus-visible { outline-offset: -3px; }
 .card.revealed { opacity: .38; }
 .card.revealed span { text-decoration: line-through; }
+.card.unsure { outline: 3px dashed var(--string); outline-offset: -1px; }
 .card.linked { box-shadow: 0 0 0 3px var(--string); }
 .thread { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .thread polyline { fill: none; stroke: var(--string); stroke-width: 3; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+
+.screenshot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: 1rem; }
+.screenshot p { flex: 1 1 14rem; margin: 0; }
+.read { position: relative; display: grid; place-items: center; min-height: 2.75rem; padding: .5rem 1rem; border-radius: 4px; background: var(--paper); color: var(--ink); font-weight: 600; cursor: pointer; }
+.read input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: inherit; }
+.read.waiting { opacity: .5; cursor: default; }
+.read:focus-within { outline: 3px solid #ffd84d; outline-offset: 2px; }
 
 .filling { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; margin-top: 1rem; }
 .filling details { flex: 1 1 14rem; background: var(--wall-deep); border-radius: 4px; padding: .6rem .75rem; }

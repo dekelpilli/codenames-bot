@@ -5,10 +5,12 @@
             [codenames.board :as board]
             [codenames.scoring :as scoring]
             [codenames.vectors :as vectors]
+            [codenames.vision.screen :as screen]
             [codenames.words :as words]))
 
 (defonce ^:private model (atom nil))
 (defonce ^:private strength-rows (atom {}))
+(defonce ^:private alphabets (atom nil))
 
 (defn- reply! [message]
   (->> (pr-str message)
@@ -23,7 +25,8 @@
 (defn- build-model [^js vocab buffer]
   (let [cards (card-words vocab)
         clues (.-clues vocab)]
-    {:table       (vectors/table (js/Int8Array. buffer) (.-dims vocab) (+ (count cards) (.-length clues)))
+    {:card-words  cards
+     :table       (vectors/table (js/Int8Array. buffer) (.-dims vocab) (+ (count cards) (.-length clues)))
      :clues       clues
      :clue-start  (count cards)
      :suggestable (.-suggestable vocab)
@@ -39,6 +42,48 @@
                (if (.-ok response)
                  response
                  (throw (js/Error. (str url " returned " (.-status response)))))))))
+
+(defn- alphabet [^js letters]
+  (mapv (fn [^js letter]
+          (-> (js->clj letter :keywordize-keys true)
+              (assoc :picture (js/Float64Array. (.-picture letter)))))
+        letters))
+
+(defn- load-alphabets!
+  "Fetches the pictures of the app's letters the first time a screenshot needs them."
+  []
+  (if-let [loaded @alphabets]
+    (js/Promise.resolve loaded)
+    (-> (fetch-ok "/data/letters.json")
+        (.then (fn [^js response] (.json response)))
+        (.then (fn [^js letters]
+                 (reset! alphabets {:cards    (alphabet (.-cards letters))
+                                    :headings (alphabet (.-headings letters))}))))))
+
+(defn- decode [file]
+  (-> (js/createImageBitmap file)
+      (.then (fn [^js bitmap]
+               (let [width   (.-width bitmap)
+                     height  (.-height bitmap)
+                     context (-> (js/OffscreenCanvas. width height)
+                                 (.getContext "2d" #js {:willReadFrequently true}))]
+                 (.drawImage context bitmap 0 0)
+                 (.close bitmap)
+                 {:width  width
+                  :height height
+                  :pixels (js/Int32Array. (.. context (getImageData 0 0 width height) -data -buffer))})))
+      (.catch #(throw (ex-info "Not a picture" {:error :not-a-picture})))))
+
+(defn- read-screenshot! [id file]
+  (-> (js/Promise.all #js [(load-alphabets!) (decode file)])
+      (.then (fn [[letters image]]
+               (->> (screen/read-screen image letters (screen/lexicon (:card-words @model)))
+                    (merge {:type :screenshot :id id})
+                    reply!)))
+      (.catch (fn [error]
+                (when-not (ex-data error)
+                  (js/console.error error))
+                (reply! {:type :screenshot :id id :error (:error (ex-data error) :failed)})))))
 
 (defn- load! []
   (-> (js/Promise.all #js [(-> (fetch-ok "/data/vocab.json") (.then (fn [^js response] (.json response))))
@@ -125,6 +170,12 @@
               :id id
               :elapsed (- (js/performance.now) started)))))
 
+(defn- receive! [^js event]
+  (let [data (.-data event)]
+    (if (string? data)
+      (handle! (reader/read-string data))
+      (read-screenshot! (.-id ^js data) (.-file ^js data)))))
+
 (defn init []
-  (.addEventListener js/self "message" #(-> (.-data %) reader/read-string handle!))
+  (.addEventListener js/self "message" receive!)
   (load!))

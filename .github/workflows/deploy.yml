@@ -45,7 +45,7 @@ jobs:
         id: word-data
         with:
           path: resources/public/data
-          key: word-data-${{ hashFiles('data/**', 'build/codenames/build/data.clj', 'src/codenames/words.cljc', 'src/codenames/vectors.cljc') }}
+          key: word-data-${{ hashFiles('data/**', 'build/**', 'src/codenames/words.cljc', 'src/codenames/vectors.cljc', 'src/codenames/vision/text.cljc') }}
       - if: steps.word-data.outputs.cache-hit != 'true'
         run: npm run data
       - run: npm run build

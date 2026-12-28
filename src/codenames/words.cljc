@@ -48,6 +48,7 @@
   [w]
   (-> (irregular w w)
       (str/replace #"our(s|ed|ing)?$" "or$1")
+      (str/replace #"([bt])re(s?)$" "$1er$2")
       strip-suffix
       strip-suffix
       undouble))

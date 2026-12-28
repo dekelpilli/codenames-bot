@@ -31,3 +31,7 @@
   (is (words/variants? "die" "died"))
   (is (not (words/variants? "car" "carpet")))
   (is (not (words/variants? "river" "ocean"))))
+
+(deftest spelling-variants
+  (is (not (words/clue-allowed? (words/blocking-parts ["theater"]) "theatre")))
+  (is (not (words/clue-allowed? (words/blocking-parts ["center"]) "centre"))))

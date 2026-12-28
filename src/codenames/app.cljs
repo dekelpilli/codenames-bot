@@ -1,5 +1,6 @@
 (ns codenames.app
   (:require [cljs.reader :as reader]
+            [clojure.string :as str]
             [codenames.board :as board]
             [codenames.ui :as ui]
             [replicant.dom :as r]))
@@ -18,6 +19,7 @@
 (defonce ^:private worker (atom nil))
 (defonce ^:private request-id (atom 0))
 (defonce ^:private pending (atom nil))
+(defonce ^:private screenshot-id (atom 0))
 
 (defn- save! [s]
   (->> (select-keys s [:board :boldness :hidden :editing :brush])
@@ -44,20 +46,61 @@
                      (.postMessage @worker))))
             80)))
 
+(defn- use-screenshot! [{:keys [board unsure problems] :as message}]
+  (swap! state
+         (fn [s]
+           (cond-> (assoc s :screenshot (-> (select-keys message [:error :rows :columns])
+                                            (assoc :problems problems :unsure unsure)))
+             board (assoc :board board
+                          :selected nil
+                          :result nil
+                          :editing (if (seq unsure) :words :colours)))))
+  (when board
+    (save! @state)
+    (request!)))
+
+(defn- read-screenshot! [file]
+  (when (and file (= :ready (:status @state)))
+    (swap! state assoc :screenshot {:reading? true})
+    (.postMessage @worker #js {:id (swap! screenshot-id inc) :file file})))
+
+(defn- picture
+  "The first picture in a paste or drop."
+  [^js transfer]
+  (some->> (some-> transfer .-files array-seq)
+           (some #(when (str/starts-with? (.-type ^js %) "image/") %))))
+
+(defn- listen-for-pictures! []
+  (doto js/document
+    (.addEventListener "paste" (fn [^js event]
+                                 (when-let [file (picture (.-clipboardData event))]
+                                   (.preventDefault event)
+                                   (read-screenshot! file))))
+    (.addEventListener "dragover" (fn [^js event]
+                                    (when (some #{"Files"} (.. event -dataTransfer -types))
+                                      (.preventDefault event))))
+    (.addEventListener "drop" (fn [^js event]
+                                (when (some #{"Files"} (.. event -dataTransfer -types))
+                                  (.preventDefault event)
+                                  (read-screenshot! (picture (.-dataTransfer event))))))))
+
 (defn- receive! [{:keys [type id] :as message}]
   (case type
     :ready       (do (swap! state assoc :status :ready :words (:words message))
                      (request!))
     :failed      (swap! state assoc :status :failed :reason (:reason message))
     :suggestions (when (= id @request-id)
-                   (swap! state assoc :result message :selected nil))))
+                   (swap! state assoc :result message :selected nil))
+    :screenshot  (when (= id @screenshot-id)
+                   (use-screenshot! message))))
 
 (defn- update-board [s f & args]
   (update s :board #(apply f % args)))
 
 (defn- transition [s [action a b]]
   (case action
-    :set-word    (update-board s board/set-word a b)
+    :set-word    (-> (update-board s board/set-word a b)
+                     (update-in [:screenshot :unsure] disj a))
     :tap-card    (update-board s board/paint a b)
     :set-mode    (cond-> (assoc-in s [:board :mode] a)
                    (= :scenario a) (assoc-in [:board :role] :spymaster)
@@ -83,13 +126,24 @@
 
 (def ^:private view-only #{:set-editing :set-brush :select :set-paste})
 
+(def ^:private new-board #{:use-paste :deal :clear :set-size})
+
+(defn- change! [[action :as event]]
+  (swap! state (fn [s]
+                 (cond-> (transition s event)
+                   (new-board action) (dissoc :screenshot))))
+  (save! @state)
+  (when-not (view-only action)
+    (request!)))
+
 (defn- dispatch! [{:replicant/keys [dom-event]} [action & args]]
-  (let [value #(some-> dom-event .-target .-value)
-        args  (mapv #(if (= :event/value %) (value) %) args)]
-    (swap! state transition (into [action] args))
-    (save! @state)
-    (when-not (view-only action)
-      (request!))))
+  (let [target (some-> dom-event .-target)]
+    (if (= :read-screenshot action)
+      (do (read-screenshot! (aget (.-files target) 0))
+          (set! (.-value target) ""))
+      (->> (mapv #(if (= :event/value %) (.-value target) %) args)
+           (into [action])
+           change!))))
 
 (defn- render! [s]
   (r/render (js/document.getElementById "app") (ui/page s)))
@@ -102,5 +156,6 @@
   (some->> (restore) (reset! state))
   (add-watch state ::render (fn [_ _ _ s] (render! s)))
   (render! @state)
+  (listen-for-pictures!)
   (reset! worker (doto (js/Worker. "/js/worker.js")
                    (.addEventListener "message" #(-> (.-data %) reader/read-string receive!)))))

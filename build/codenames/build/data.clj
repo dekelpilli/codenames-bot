@@ -6,25 +6,35 @@
             [clojure.string :as str]
             [codenames.vectors :as vectors]
             [codenames.words :as words])
-  (:import (java.util.zip GZIPInputStream)))
+  (:import (java.io OutputStream)
+           (java.security DigestInputStream MessageDigest)
+           (java.util HexFormat)
+           (java.util.zip GZIPInputStream)))
 
 (def ^:private sources
   {"numberbatch-en-19.08.txt.gz"
-   "https://conceptnet.s3.amazonaws.com/downloads/2019/numberbatch/numberbatch-en-19.08.txt.gz"
+   {:url    "https://conceptnet.s3.amazonaws.com/downloads/2019/numberbatch/numberbatch-en-19.08.txt.gz"
+    :sha256 "90e57611eb71077ada9fd0b011fd0206de8ec13d035aced40b81b1a4d549c6a2"}
    "en_50k.txt"
-   "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/en/en_50k.txt"
-   "count_1w.txt"
-   "https://norvig.com/ngrams/count_1w.txt"
+   {:url    "https://raw.githubusercontent.com/hermitdave/FrequencyWords/072bbed282316a23651aa7068c7173aa7898cf80/content/2018/en/en_50k.txt"
+    :sha256 "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458"}
    "blocked.txt"
-   "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/master/en"})
+   {:url    "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/4638b970cb8d9d82789564fcba1f4a1eb508ff1a/en"
+    :sha256 "af851ecef1d5f212caba17339b12ac39cc2fef7d78c74876f67237644fcee8bd"}})
 
 (def ^:private dims 300)
 (def ^:private suggestable-rank 20000)
 (def ^:private lookup-size 35000)
 
+(defn- sha256 [file]
+  (let [digest (MessageDigest/getInstance "SHA-256")]
+    (with-open [in (-> (io/input-stream file) (DigestInputStream. digest))]
+      (io/copy in (OutputStream/nullOutputStream)))
+    (-> (HexFormat/of) (.formatHex (.digest digest)))))
+
 (defn cached
-  "The named file in the cache, downloaded first if needed."
-  [file-name url]
+  "The named file in the cache, downloaded and checked first if needed."
+  [file-name {:keys [url] expected :sha256}]
   (let [file (io/file ".cache" file-name)]
     (when-not (.exists file)
       (println "Downloading" file-name)
@@ -32,6 +42,10 @@
         (io/make-parents file)
         (with-open [in (io/input-stream url)]
           (io/copy in partial-file))
+        (let [actual (sha256 partial-file)]
+          (when-not (= expected actual)
+            (throw (ex-info (str url " did not return the expected file")
+                            {:expected expected :actual actual :bytes (.length partial-file)}))))
         (.renameTo partial-file file)))
     file))
 
@@ -43,7 +57,7 @@
     (into [] (line-seq reader))))
 
 (defn- read-counts
-  "Word counts in file order, which is most frequent first."
+  "Words with the number beside them, in file order."
   [file separator]
   (into []
         (keep (fn [line]
@@ -56,15 +70,14 @@
 
 (defn- ranked-clues
   "Single words found in both spoken and web text, as [word rank], commonest first."
-  [spoken web]
-  (let [web-ranks (ranks web)]
-    (->> (ranks spoken)
-         (into [] (keep (fn [[word rank]]
-                          (when-let [web-rank (and (re-matches #"[a-z]{3,}" word)
-                                                   (web-ranks word))]
-                            [word (Math/sqrt (* (double rank) web-rank))]))))
-         (sort-by (juxt second first))
-         (into []))))
+  [spoken web-ranks]
+  (->> (ranks spoken)
+       (into [] (keep (fn [[word rank]]
+                        (when-let [web-rank (and (re-matches #"[a-z]{3,}" word)
+                                                 (web-ranks word))]
+                          [word (Math/sqrt (* (double rank) web-rank))]))))
+       (sort-by (juxt second first))
+       (into [])))
 
 (defn- parse-vector [line start]
   (let [out    (float-array dims)
@@ -167,7 +180,7 @@
 
 (defn build []
   (let [spoken       (read-counts (cached-source "en_50k.txt") #" ")
-        web          (read-counts (cached-source "count_1w.txt") #"\t")
+        web-ranks    (into {} (read-counts "data/web-ranks.txt" #" "))
         spoken-total (transduce (map second) + spoken)
         frequency    (into {} (map (fn [[word n]] [word (/ (double n) spoken-total)])) spoken)
         excluded     (into #{} (map str/trim) (concat (read-lines (cached-source "blocked.txt"))
@@ -176,7 +189,7 @@
         descriptions (-> (slurp "data/descriptions.edn") edn/read-string)
         cards        (read-cards)
         card-keys    (into #{} (map (comp words/word-key :word)) cards)
-        candidates   (ranked-clues spoken web)
+        candidates   (ranked-clues spoken web-ranks)
         wanted       (-> (into card-keys (map first) candidates)
                          (into (map #(str/replace % #"^the_" "")) card-keys)
                          (into (mapcat words/parts) card-keys)

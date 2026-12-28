@@ -10,7 +10,12 @@
             [codenames.words :as words]))
 
 (def ^:private source
-  "https://raw.githubusercontent.com/SALT-NLP/codenames/main/data/generate_guess_task/")
+  "https://raw.githubusercontent.com/SALT-NLP/codenames/9bf4550e681f7a42ac406439b00b0c717f59f13c/data/generate_guess_task/")
+
+(def ^:private held-out
+  "Turns left out when the constants were fitted."
+  {"val"  "13572d274f615e2b0717b53eeb58a0817d9ec7acc4aa791f4d559e73810caf8e"
+   "test" "dc2528641dcbab97e29ec22078bd3a8a74d39e83097cadc638a6ce4d87797d2e"})
 
 (defn- parse-turn [{:strs [base_text output]}]
   (let [[_ remaining clue] (re-find #"(?s)remaining: \[(.*?)\], hint: (.*)" base_text)]
@@ -20,17 +25,17 @@
      :clue      (words/word-key clue)
      :guess     (-> (str/split output #",") first words/word-key)}))
 
-(defn- turns
-  "Turns left out when the constants were fitted."
-  []
+(defn- turns []
   (into []
-        (comp (map #(data/cached (str "human-games/generate_guess_task-" % ".csv") (str source % ".csv")))
+        (comp (map (fn [[split sha256]]
+                     (data/cached (str "human-games/generate_guess_task-" split ".csv")
+                                  {:url (str source split ".csv") :sha256 sha256})))
               (mapcat (fn [file]
                         (let [[header & rows] (-> (slurp file) csv/read-csv)]
                           (eduction (map (partial zipmap header)) rows))))
               (map parse-turn)
               (filter (fn [{:keys [remaining guess]}] (some #{guess} remaining))))
-        ["val" "test"]))
+        held-out))
 
 (defn- model []
   (let [{:strs [dims cards clues]} (-> (io/file "resources/public/data/vocab.json") slurp json/read-str)

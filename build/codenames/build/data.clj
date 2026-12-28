@@ -18,10 +18,7 @@
     :sha256 "90e57611eb71077ada9fd0b011fd0206de8ec13d035aced40b81b1a4d549c6a2"}
    "en_50k.txt"
    {:url    "https://raw.githubusercontent.com/hermitdave/FrequencyWords/072bbed282316a23651aa7068c7173aa7898cf80/content/2018/en/en_50k.txt"
-    :sha256 "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458"}
-   "blocked.txt"
-   {:url    "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/4638b970cb8d9d82789564fcba1f4a1eb508ff1a/en"
-    :sha256 "af851ecef1d5f212caba17339b12ac39cc2fef7d78c74876f67237644fcee8bd"}})
+    :sha256 "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458"}})
 
 (def ^:private dims 300)
 (def ^:private suggestable-rank 20000)
@@ -134,13 +131,68 @@
        not-empty
        (#(some-> % weighted-sum unit))))
 
-(defn- card-vector [vectors frequency descriptions word]
+(defn- own-vector [vectors descriptions word]
   (let [k (words/word-key word)]
-    (if-let [description (descriptions word)]
-      (combine vectors frequency (str/split description #" "))
-      (or (some-> (vectors k) unit)
-          (some-> (vectors (str/replace k #"^the_" "")) unit)
-          (combine vectors frequency (words/parts k))))))
+    (when-not (descriptions word)
+      (some->> [k (str/replace k #"^the_" "")]
+               (some vectors)
+               unit))))
+
+(defn- pieced?
+  "Whether a card's vector has to be pieced together from the words in its name."
+  [vectors descriptions word]
+  (not (or (descriptions word) (own-vector vectors descriptions word))))
+
+(defn- association-weight
+  "How much a card's associations count beside its vector. A little helps to predict what people
+  guess for core cards. Themed cards' vectors are less reliable, and can have the wrong sense."
+  [vectors descriptions {:keys [word collections]}]
+  (cond
+    (pieced? vectors descriptions word) 1.5
+    (or collections (descriptions word)) 1.0
+    :else 0.15))
+
+(defn- doubt
+  "How much less an unlisted clue should be trusted to point at a card."
+  [vectors descriptions {:keys [word collections]}]
+  (cond
+    (pieced? vectors descriptions word) 1.0
+    collections 0.5))
+
+(defn- card-vector
+  "A card's own vector, or a mix of the words in its description or name, mixed with its associations."
+  [vectors frequency descriptions associations {:keys [word] :as card}]
+  (let [base    (or (own-vector vectors descriptions word)
+                    (combine vectors frequency (or (descriptions word) (words/parts (words/word-key word)))))
+        related (combine vectors frequency (associations word))]
+    (if (and base related)
+      (unit (weighted-sum [[1.0 base] [(association-weight vectors descriptions card) related]]))
+      (or base related))))
+
+(defn- read-word-lists
+  "A map of card to a list of words."
+  [file]
+  (update-vals (-> (slurp file) edn/read-string) #(str/split % #" ")))
+
+(defn- blocked-associations
+  "The associated clues that a card's own name rules out, as [card clue]."
+  [associations]
+  (into []
+        (mapcat (fn [[card clues]]
+                  (let [blocking (words/blocking-parts [(words/word-key card)])]
+                    (into []
+                          (comp (remove #(words/clue-allowed? blocking %))
+                                (map (fn [clue] [card clue])))
+                          clues))))
+        associations))
+
+(defn- check-associations [associations cards clue?]
+  (let [cards    (into #{} (map :word) cards)
+        problems {:unknown-cards (into [] (remove cards) (keys associations))
+                  :unknown-clues (into [] (comp cat (remove clue?)) (vals associations))
+                  :blocked       (blocked-associations associations)}]
+    (when (some seq (vals problems))
+      (throw (ex-info "data/associations.edn has unknown words, or clues blocked by their own card" problems)))))
 
 (defn- quantise [^floats v]
   (let [largest (areduce v i m 0.0 (max m (Math/abs (aget v i))))
@@ -162,8 +214,8 @@
 
 (defn- with-links
   "Adds what the scorer needs to know about each card: its typical similarity to a clue, and the
-  indices of clues it forms a phrase with."
-  [cards table suggestable clues phrases]
+  indices of clues it forms a phrase with or is associated with."
+  [cards table suggestable clues phrases associations]
   (let [clue-index (into {} (map-indexed (fn [i clue] [clue i])) clues)
         start      (count cards)]
     (->> (range start)
@@ -176,7 +228,8 @@
                      :phrases (->> (phrases (words/word-key word))
                                    (into [] (keep clue-index))
                                    sort
-                                   vec)))))
+                                   vec)
+                     :associated (into [] (keep clue-index) (associations word))))))
          (into []))))
 
 (defn build []
@@ -184,27 +237,33 @@
         web-ranks    (into {} (read-counts "data/web-ranks.txt" #" "))
         spoken-total (transduce (map second) + spoken)
         frequency    (into {} (map (fn [[word n]] [word (/ (double n) spoken-total)])) spoken)
-        excluded     (into #{} (map str/trim) (concat (read-lines (cached-source "blocked.txt"))
-                                                      (read-lines "data/stopwords.txt")
+        excluded     (into #{} (map str/trim) (concat (read-lines "data/stopwords.txt")
                                                       (read-lines "data/excluded-clues.txt")))
-        descriptions (-> (slurp "data/descriptions.edn") edn/read-string)
+        person?      (into #{} (map str/trim) (read-lines "data/names.txt"))
+        descriptions (read-word-lists "data/descriptions.edn")
+        associations (read-word-lists "data/associations.edn")
+        associated   (into #{} cat (vals associations))
         cards        (read-cards)
         card-keys    (into #{} (map (comp words/word-key :word)) cards)
         candidates   (ranked-clues spoken web-ranks)
         wanted       (-> (into card-keys (map first) candidates)
                          (into (map #(str/replace % #"^the_" "")) card-keys)
                          (into (mapcat words/parts) card-keys)
-                         (into (mapcat #(str/split % #" ")) (vals descriptions)))
+                         (into cat (vals descriptions))
+                         (into associated))
         {:keys [vectors phrases]} (read-vectors (cached-source "numberbatch-en-19.08.txt.gz")
                                                 wanted
                                                 card-keys
                                                 (into #{} (map first) candidates))
-        rows         (mapv #(card-vector vectors frequency descriptions (:word %)) cards)
+        rows         (mapv #(card-vector vectors frequency descriptions associations %) cards)
         missing      (into [] (keep-indexed #(when-not %2 (:word (nth cards %1)))) rows)
         known        (into [] (comp (filter (comp vectors first)) (take lookup-size)) candidates)
-        suggestable? (fn [[word rank]] (and (<= rank suggestable-rank) (not (excluded word))))
+        suggestable? (fn [[word rank]] (and (or (<= rank suggestable-rank) (associated word))
+                                          (or (associated word) (not (person? word)))
+                                          (not (excluded word))))
         suggestable  (filterv suggestable? known)
         clues        (into (mapv first suggestable) (comp (remove suggestable?) (map first)) known)]
+    (check-associations associations cards (into #{} clues))
     (when (seq missing)
       (throw (ex-info (str (count missing) " cards have no vector; add them to data/descriptions.edn")
                       {:missing missing})))
@@ -216,12 +275,18 @@
               (eduction cat [rows (eduction (map (comp unit vectors)) clues)]))
       {:data  data
        :vocab {:dims        dims
-               :cards       (with-links cards
+               :cards       (with-links (mapv (fn [card]
+                                                (let [d (doubt vectors descriptions card)]
+                                                  (cond-> card
+                                                    d (assoc :doubt d))))
+                                              cards)
                                         (vectors/table data dims (/ (alength data) dims))
                                         (count suggestable)
                                         clues
-                                        phrases)
+                                        phrases
+                                        associations)
                :clues       clues
+               :names       (into [] (keep-indexed (fn [i [word]] (when (person? word) i))) suggestable)
                :suggestable (count suggestable)}})))
 
 (defn -main [& _]

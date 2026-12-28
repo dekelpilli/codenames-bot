@@ -29,9 +29,12 @@
      :table       (vectors/table (js/Int8Array. buffer) (.-dims vocab) (+ (count cards) (.-length clues)))
      :clues       clues
      :clue-start  (count cards)
+     :names       (into #{} (.-names vocab))
      :suggestable (.-suggestable vocab)
      :spreads     (into {} (map (fn [^js card] [(words/word-key (.-word card)) (vec (.-spread card))])) (.-cards vocab))
      :phrases     (into {} (map (fn [^js card] [(words/word-key (.-word card)) (into #{} (.-phrases card))])) (.-cards vocab))
+     :doubts      (into {} (keep (fn [^js card] (when-let [doubt (.-doubt card)] [(words/word-key (.-word card)) doubt]))) (.-cards vocab))
+     :associated  (into {} (map (fn [^js card] [(words/word-key (.-word card)) (into #{} (.-associated card))])) (.-cards vocab))
      :rows        (merge (index-by identity (count cards) clues)
                          (index-by words/word-key 0 cards))
      :clue-rows   (index-by identity (count cards) clues)}))
@@ -97,25 +100,38 @@
   "How strongly each suggestable clue points at a card."
   [k]
   (or (@strength-rows k)
-      (let [{:keys [table rows clue-start suggestable phrases]} @model
+      (let [{:keys [table rows clue-start suggestable phrases associated]} @model
             row      (vectors/similarities table (rows k) clue-start suggestable)
             [mean deviation] (vectors/mean-and-deviation row)
-            phrased? (phrases k #{})]
+            phrased? (phrases k #{})
+            linked?  (associated k #{})]
         (dotimes [i suggestable]
-          (aset row i (scoring/strength (/ (- (aget row i) mean) deviation) (phrased? i))))
+          (aset row i (scoring/strength (/ (- (aget row i) mean) deviation) (phrased? i) (linked? i))))
         (swap! strength-rows assoc k row)
         row)))
+
+(defn- own-strength-row!
+  "How strongly each suggestable clue can be relied on to point at an own card."
+  [k]
+  (let [{:keys [doubts phrases associated]} @model]
+    (if-let [doubt (doubts k)]
+      (or (@strength-rows [:own k])
+          (let [row (scoring/doubtful (strength-row! k) doubt (into (phrases k #{}) (associated k)))]
+            (swap! strength-rows assoc [:own k] row)
+            row))
+      (strength-row! k))))
 
 (defn- strength
   "How strongly any known clue points at a card."
   [clue-row k]
-  (let [{:keys [table rows clue-start suggestable phrases spreads]} @model
+  (let [{:keys [table rows clue-start suggestable phrases associated spreads]} @model
         [mean deviation] (or (spreads k)
                              (-> (vectors/similarities table (rows k) clue-start suggestable)
                                  vectors/mean-and-deviation))
         similarity (vectors/similarity table clue-row (rows k))]
     (scoring/strength (/ (- similarity mean) deviation)
-                      (contains? (phrases k) (- clue-row clue-start)))))
+                      (contains? (phrases k) (- clue-row clue-start))
+                      (contains? (associated k) (- clue-row clue-start)))))
 
 (defn- playable
   "Splits the cards in play into those the model knows, as [index key], and the unknown words."
@@ -127,20 +143,32 @@
      :keys    (mapv second keyed)}))
 
 (defn- suggest-clues [{:keys [cards mode] :as state} {:keys [boldness hidden]}]
-  (let [{:keys [clues suggestable]} @model
+  (let [{:keys [table clues clue-start suggestable names associated]} @model
         {:keys [known unknown] visible :keys} (playable state)
         blocking (words/blocking-parts visible)
+        fitting  (into #{} (mapcat (comp associated second)) known)
+        linked   (into #{}
+                       (comp (filter #(= :mine (get-in cards [(first %) :owner])))
+                             (mapcat (comp associated second)))
+                       known)
         card     (comp first known)]
     {:unknown unknown
      :clues   (->> (scoring/rank-clues
-                     {:strengths  (mapv (comp strength-row! second) known)
+                     {:strengths  (mapv (fn [[i k]]
+                                          (if (= :mine (get-in cards [i :owner]))
+                                            (own-strength-row! k)
+                                            (strength-row! k)))
+                                        known)
                       :owners     (mapv #(get-in cards [(first %) :owner]) known)
                       :clue-count suggestable
                       :allowed?   (fn [i]
                                     (let [clue (aget clues i)]
                                       (and (not (contains? hidden clue))
+                                           (or (not (names i)) (fitting i))
                                            (words/clue-allowed? blocking clue))))
+                      :linked?    linked
                       :variants?  #(words/variants? (aget clues %1) (aget clues %2))
+                      :similarity #(vectors/similarity table (+ clue-start %1) (+ clue-start %2))
                       :options    {:boldness  boldness
                                    :min-count (if (= :scenario mode) 2 1)}})
                    (mapv (fn [suggestion]

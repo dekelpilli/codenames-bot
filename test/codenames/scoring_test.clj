@@ -37,13 +37,16 @@
     (is (every? #(< (abs %) 0.005) (mapv - actual expected)) (str own))))
 
 (deftest strength-rises-and-levels-off
-  (let [gains (->> (mapv #(scoring/strength % false) [0 2 4 6 8])
+  (let [gains (->> (mapv #(scoring/strength % false false) [0 2 4 6 8])
                    (partition 2 1)
                    (mapv (fn [[a b]] (- b a))))]
     (is (every? pos? gains))
     (is (apply >= gains)))
-  (is (= 0.0 (scoring/strength -2.0 false)))
-  (is (> (scoring/strength 2.0 true) (scoring/strength 2.0 false))))
+  (is (= 0.0 (scoring/strength -2.0 false false)))
+  (is (> (scoring/strength 2.0 true false) (scoring/strength 2.0 false false)))
+  (testing "a listed association counts however low the similarity, and never lowers a strong one"
+    (is (> (scoring/strength 0.0 false true) (scoring/strength 3.0 false false)))
+    (is (> (scoring/strength 9.0 false true) (scoring/strength 9.0 false false)))))
 
 (deftest prefers-clues-covering-several-cards
   (let [[best] (rank [:mine :mine :theirs]
@@ -90,12 +93,47 @@
                                        :variants?  (constantly true)})
                   (mapv :clue)))))
 
+(deftest prefers-clearer-clues
+  (is (= 1 (-> (rank [:mine :neutral] [[6.0 8.0] [0.0 0.0]]) first :clue))))
+
 (deftest clues-are-spread-over-targets
   (let [clues (rank [:mine :mine :neutral]
                     [[7.0 7.0 7.0 7.0 7.0 0.0]
                      [0.0 0.0 0.0 0.0 0.0 7.0]
                      [4.0 4.0 4.0 4.0 4.0 4.0]])]
-    (is (= {[0] 2 [1] 1} (frequencies (mapv :intended clues))))))
+    (is (= {[0] 2 [1] 1} (->> (take 3 clues) (mapv :intended) frequencies)))
+    (testing "then filled up with more for the same cards"
+      (is (= 6 (count clues))))))
+
+(deftest prefers-listed-associations
+  (let [clues (fn [rows owners]
+                (scoring/rank-clues {:strengths  (mapv double-array rows)
+                                     :owners     owners
+                                     :clue-count 2
+                                     :allowed?   (constantly true)
+                                     :linked?    #{1}
+                                     :variants?  (constantly false)}))]
+    (is (= [1 0] (mapv :clue (clues [[7.0 6.0] [0.0 0.0]] [:mine :neutral]))))
+    (testing "without putting them ahead of a good clue for two cards"
+      (is (= 0 (:clue (first (clues [[7.0 7.0] [7.0 0.0] [0.0 0.0]] [:mine :mine :neutral]))))))))
+
+(deftest doubts-unlisted-clues
+  (let [row (double-array [5.0 5.0])]
+    (is (= [5.0 4.0] (vec (scoring/doubtful row 1.0 #{0}))))
+    (is (= [5.0 5.0] (vec row)))))
+
+(deftest varies-ideas
+  (let [clues (fn [similarity]
+                (->> (scoring/rank-clues {:strengths  [(double-array [7.0 6.9 6.5]) (double-array [0.0 0.0 0.0])]
+                                          :owners     [:mine :neutral]
+                                          :clue-count 3
+                                          :allowed?   (constantly true)
+                                          :variants?  (constantly false)
+                                          :similarity similarity})
+                     (mapv :clue)))]
+    (is (= [0 1 2] (clues (constantly 0.0))))
+    (testing "a different idea comes before one close to the best clue"
+      (is (= [0 2 1] (clues #(if (= #{0 1} (hash-set %1 %2)) 0.9 0.0)))))))
 
 (deftest guesses
   (let [strengths {0 0.5, 1 6.0, 2 4.0}

@@ -6,6 +6,9 @@
 (def ^:private strong-slope -0.676)
 (def ^:private strongest-slope -0.329)
 (def ^:private phrase-bonus 0.694)
+(def ^:private least-associated
+  "Strength of a listed association before its bonus, however low the similarity."
+  4.0)
 
 (def ^:private lapse
   "How often a pick is effectively random."
@@ -17,13 +20,24 @@
 
 (defn strength
   "How strongly a clue points at a card. `z` is their similarity in standard deviations above the
-  card's typical similarity, which stops cards that resemble everything from looking related."
-  [z phrase?]
+  card's typical similarity, which stops cards that resemble everything from looking related.
+  `phrase?` is whether they form a known phrase, `associated?` whether people link them."
+  [z phrase? associated?]
   (let [z (max 0.0 z)]
     (cond-> (+ (* slope z)
                (* strong-slope (max 0.0 (- z 3.0)))
                (* strongest-slope (max 0.0 (- z 5.0))))
-      phrase? (+ phrase-bonus))))
+      associated? (max least-associated)
+      (or phrase? associated?) (+ phrase-bonus))))
+
+(defn doubtful
+  "A copy of a card's strengths, lowered by `doubt` for every clue not `known?` to go with it."
+  [^doubles row doubt known?]
+  (let [n   (alength row)
+        out (double-array n)]
+    (dotimes [i n]
+      (aset out i (double (- (aget row i) (if (known? i) 0.0 doubt)))))
+    out))
 
 (def ^:private nodes
   "Gauss-Legendre points and weights on the interval 0 to 1."
@@ -112,6 +126,14 @@
 
 (def ^:private common-rank 1500)
 (def ^:private rarity-cost 0.1)
+
+(def ^:private single-rarity-cost
+  "Clues for one card are nearly all likely to work, so the obvious ones should come first."
+  0.15)
+(def ^:private clarity-value
+  "What each unit of strength is worth when comparing clues for one card."
+  0.2)
+
 (def ^:private likely-first-pick 0.6)
 (def ^:private least-first-pick 0.4)
 (def ^:private enough-clues 200)
@@ -121,7 +143,7 @@
   1.4)
 
 (defn- rarity [j]
-  (->> (/ (inc j) common-rank) Math/log (max 0.0) (* rarity-cost)))
+  (->> (/ (inc j) common-rank) Math/log (max 0.0)))
 
 (defn- mean-cost
   "The expected cost of a wrong pick. Wrong cards follow the own cards in `weights`."
@@ -133,26 +155,28 @@
         (/ total wrong)))))
 
 (defn- best-count
-  "The most valuable number of cards for one clue, as [value clue count chance], or nil."
-  [j ^doubles chances first-pick cost min-count]
+  "The most valuable number of cards for one clue, as [value clue count chance top], or nil.
+  `top` is the clue's strength for its closest card."
+  [j ^doubles chances first-pick top cost min-count]
   (let [correction (/ first-pick (aget chances 0))
-        fixed-cost (rarity j)]
+        rare       (rarity j)]
     (loop [k 0 expected 0.0 best nil]
       (if (= k (alength chances))
         best
         (let [chance   (* correction (aget chances k))
               expected (+ expected chance)
-              value    (- expected (* cost (- 1.0 chance)) fixed-cost)]
+              gain     (- expected (* cost (- 1.0 chance)))
+              value    (- gain (* rare (if (zero? k) single-rarity-cost rarity-cost)))]
           (recur (inc k)
                  expected
                  (if (and (>= (inc k) min-count)
-                          (pos? value)
+                          (pos? gain)
                           (or (nil? best) (> value (first best))))
-                   [value j (inc k) chance]
+                   [value j (inc k) chance top]
                    best)))))))
 
 (defn- score-clues
-  "The best count for each worthwhile clue, as [value clue count chance]."
+  "The best count for each worthwhile clue, as [value clue count chance top]."
   [strengths owners clue-count {:keys [boldness min-count]} required-first-pick]
   (let [cost-of     (costs boldness)
         mine        (into [] (keep-indexed #(when (= :mine %2) (nth strengths %1))) owners)
@@ -188,7 +212,7 @@
                 (aset own i (double (+ extra (aget weights i)))))
               (streaks! own own-count wrong dist chances)
               (recur (inc j)
-                     (if-let [best (best-count j chances first-pick cost min-count)]
+                     (if-let [best (best-count j chances first-pick top cost min-count)]
                        (conj! scored best)
                        scored)))))))))
 
@@ -200,6 +224,26 @@
     (if (< (count likely) enough-clues)
       (score least-first-pick)
       likely)))
+
+(def ^:private link-value
+  "What a clue for one card gains for being a listed association of an own card."
+  0.4)
+
+(defn- compare-singles
+  "Orders the clues for one card by how clear they are and whether they are listed associations.
+  The best of them keeps its value, so that they compare fairly with clues for several cards."
+  [allowed? linked? scored]
+  (let [single? (fn [[_ _ k]] (= 1 k))
+        appeal  (fn [[value j :as clue]]
+                  (+ value (* clarity-value (peek clue)) (if (linked? j) link-value 0.0)))
+        singles (filterv single? scored)
+        best    (fn [f]
+                  (->> (sort-by (comp - f) singles)
+                       (some #(when (allowed? (second %)) (f %)))))]
+    (if-let [most-appealing (best appeal)]
+      (let [excess (- most-appealing (best first))]
+        (mapv #(cond-> % (single? %) (assoc 0 (- (appeal %) excess))) scored))
+      scored)))
 
 (def ^:private defaults
   {:boldness  0.5
@@ -226,27 +270,60 @@
   [target]
   (if (= 1 (count target)) 2 3))
 
+(def ^:private most-considered
+  "How many of the best allowed clues to choose the final few from."
+  100)
+(def ^:private repetition-cost
+  "What a clue loses, per unit of similarity, for repeating the idea of a clue already chosen."
+  0.25)
+(def ^:private distinct-enough
+  "Similarity below which two clues count as different ideas."
+  0.3)
+
+(defn- choose
+  "The next clue: the most valuable one once repetition is counted, putting off clues for sets of
+  cards that already have a few."
+  [targets candidates]
+  (let [full? (fn [{:keys [target]}] (<= (per-target target) (targets target 0)))
+        value (fn [{:keys [score repetition]}] (- score (* repetition-cost repetition)))]
+    (->> candidates
+         (sort-by (juxt full? (comp - value)))
+         first)))
+
+(defn- spread-out
+  "Picks up to `limit` clues that differ in the cards they are for and in the ideas they use."
+  [limit variants? similarity candidates]
+  (loop [chosen [] targets {} candidates candidates]
+    (if (or (= limit (count chosen)) (empty? candidates))
+      chosen
+      (let [{:keys [clue target] :as best} (choose targets candidates)]
+        (recur (conj chosen (dissoc best :target :repetition))
+               (update targets target (fnil inc 0))
+               (into []
+                     (comp (remove #(or (= clue (:clue %)) (variants? clue (:clue %))))
+                           (map (fn [other]
+                                  (update other :repetition
+                                          max (- (similarity clue (:clue other)) distinct-enough)))))
+                     candidates))))))
+
 (defn rank-clues
   "Ranks clues for a spymaster by the expected value of the turn.
   `strengths` holds one array per card in play, indexed by clue with the commonest clues first;
-  `owners` is parallel to it. `allowed?` takes a clue index. `variants?` takes two, and only the
-  better of two variants is kept. Only a few clues are kept for any one set of cards."
-  [{:keys [strengths owners clue-count allowed? variants? options]}]
+  `owners` is parallel to it. `allowed?` takes a clue index, as does `linked?`,
+  which says whether it is a listed association of an own card. `variants?` takes two, and only the
+  better of two variants is kept. `similarity` takes two and is used to vary the ideas offered."
+  [{:keys [strengths owners clue-count allowed? linked? variants? similarity options]
+    :or   {linked? (constantly false) similarity (constantly 0.0)}}]
   (let [{:keys [limit] :as options} (merge defaults options)]
     (->> (worthwhile-clues strengths owners clue-count options)
+         (compare-singles allowed? linked?)
          (sort-by (comp - first))
-         (reduce (fn [{:keys [targets found] :as acc} [_ j :as scored]]
-                   (cond
-                     (= limit (count found)) (reduced acc)
-                     (or (some #(variants? j (:clue %)) found) (not (allowed? j))) acc
-                     :else (let [{:keys [intended] :as clue} (describe strengths owners scored)
-                                 target (into #{} intended)]
-                             (if (= (per-target target) (targets target 0))
-                               acc
-                               {:targets (update targets target (fnil inc 0))
-                                :found   (conj found clue)}))))
-                 {:targets {} :found []})
-         :found)))
+         (into []
+               (comp (filter (comp allowed? second))
+                     (take most-considered)
+                     (map (partial describe strengths owners))
+                     (map #(assoc % :target (into #{} (:intended %)) :repetition 0.0))))
+         (spread-out limit variants? similarity))))
 
 (def ^:private related
   "Strength above which an unlimited clue is taken to point at a card."

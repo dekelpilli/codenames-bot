@@ -42,8 +42,9 @@
         bytes (-> (io/file "resources/public/data/vectors.bin") .toPath java.nio.file.Files/readAllBytes)]
     {:table     (vectors/table bytes dims (+ (count cards) (count clues)))
      :cards     (into {}
-                      (map-indexed (fn [i {:strs [word spread phrases]}]
-                                     [(words/word-key word) {:row i :spread spread :phrases (into #{} phrases)}]))
+                      (map-indexed (fn [i {:strs [word spread phrases associated]}]
+                                     [(words/word-key word) {:row i :spread spread :phrases (into #{} phrases)
+                                                            :associated (into #{} associated)}]))
                       cards)
      :clues     (into {} (map-indexed (fn [i clue] [clue i])) clues)}))
 
@@ -51,9 +52,11 @@
   (let [clue-index (clues clue)]
     (-> (into {}
               (map (fn [word]
-                     (let [{:keys [row phrases] [mean deviation] :spread} (cards word)
+                     (let [{:keys [row phrases associated] [mean deviation] :spread} (cards word)
                            similarity (vectors/similarity table row (+ (count cards) clue-index))]
-                       [word (scoring/strength (/ (- similarity mean) deviation) (contains? phrases clue-index))])))
+                       [word (scoring/strength (/ (- similarity mean) deviation)
+                                               (contains? phrases clue-index)
+                                               (contains? associated clue-index))])))
               remaining)
         (scoring/rank-guesses 1))))
 

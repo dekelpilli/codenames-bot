@@ -32,6 +32,36 @@
   (is (not (words/variants? "car" "carpet")))
   (is (not (words/variants? "river" "ocean"))))
 
+(deftest compounds-of-plurals
+  (is (not (words/clue-allowed? (words/blocking-parts ["skates"]) "skateboard")))
+  (is (words/clue-allowed? (words/blocking-parts ["skates"]) "roller"))
+  (is (words/clue-allowed? (words/blocking-parts ["glass"]) "gladiator")))
+
+(deftest word-families
+  (are [card clue] (not (words/clue-allowed? (words/blocking-parts [card]) clue))
+    "spy" "spies"
+    "bond_spies" "spy"
+    "sky" "skies"
+    "boardgame_cafe" "game"
+    "boardgame_cafe" "games"
+    "cowboy" "cows"
+    "cowboy" "cowgirl"
+    "mexico" "mexican"
+    "pirate" "piracy"
+    "greece" "greek"
+    "polish" "poland"
+    "thief" "theft"
+    "gravitational" "gravity")
+  (are [card clue] (words/clue-allowed? (words/blocking-parts [card]) clue)
+    "bond" "spies"
+    "sunset" "sunday"
+    "shakespeare" "shaking"
+    "rome" "romantic"))
+
+(deftest only-visible-cards-block
+  (is (not (words/clue-allowed? (words/blocking-parts ["bond" "spy"]) "spies")))
+  (is (words/clue-allowed? (words/blocking-parts ["bond" "star"]) "spies")))
+
 (deftest spelling-variants
   (is (not (words/clue-allowed? (words/blocking-parts ["theater"]) "theatre")))
   (is (not (words/clue-allowed? (words/blocking-parts ["center"]) "centre"))))

@@ -21,7 +21,7 @@
        text])]])
 
 (defn- settings [{{:keys [mode role team cards] :as board} :board}]
-  [:section.settings {:aria-label "Game"}
+  [:section#settings.settings {:aria-label "Game"}
    (choice "Game" mode :set-mode
            [[:team-v-team "Two teams"] [:team-v-assassin "Vs assassin"]
             [:scenario "Scenario"] [:case "Case"]])
@@ -34,6 +34,12 @@
     [:select {:on {:change [:set-size :event/value]}}
      (for [size (keys board/layouts)]
        [:option {:value (str size) :selected (= size (count cards))} (str size)])]]])
+
+(defn- game-summary [{:keys [mode team role]}]
+  (case mode
+    :scenario "Scenario"
+    :case     "Case"
+    (str (str/capitalize (name team)) " " (name role) (when (= :team-v-assassin mode) " vs assassin"))))
 
 (defn- brushes [{:keys [mode team role] :as board}]
   (if (= :operative role)
@@ -66,19 +72,37 @@
   (some #(when (= selected (:clue %)) (:intended %)) (:clues result)))
 
 (defn- thread
-  "The string joining the cards behind the selected clue."
+  "The string joining the cards behind the selected clue, pinned near the top of each."
   [cards columns]
   (let [rows   (-> (count cards) (/ columns) Math/ceil)
         points (fn [indices]
-                 (->> (mapv #(str (+ 0.5 (mod % columns)) "," (+ 0.5 (quot % columns))) indices)
+                 (->> (mapv #(str (+ 0.5 (mod % columns)) "," (+ 0.12 (quot % columns))) indices)
                       (str/join " ")))]
     (fn [indices]
       [:svg.thread {:viewBox (str "0 0 " columns " " rows) :preserveAspectRatio "none" :aria-hidden "true"}
        [:polyline {:points (points (sort indices))}]])))
 
+(defn- word-size
+  "The largest text, as a percentage of the card's width, that keeps a word inside its card."
+  [word one-line?]
+  (let [letters (count word)
+        longest (if one-line?
+                  letters
+                  (transduce (map count) max 1 (str/split word #"\s+")))]
+    (min (cond
+           one-line? 19
+           (> letters 40) 9
+           (> letters 28) 11
+           (> letters 18) 12.5
+           (> letters 13) 15
+           (str/includes? word " ") 17
+           :else 19)
+         (/ 160 (max 1 longest)))))
+
 (defn- card-view [{:keys [editing board screenshot] :as state} linked i {:keys [word owner revealed?]}]
   (let [brush (active-brush state)]
     [:div {:replicant/key i
+           :style {:--size (str (word-size word (= :words editing)) "cqi")}
            :class ["card"
                    (team-colour board owner)
                    (when revealed? "revealed")
@@ -101,7 +125,7 @@
   (let [cards   (:cards board)
         columns (board/layouts (count cards))
         linked  (intended state)]
-    [:div {:class ["board" (str "columns-" columns)]}
+    [:div {:class ["board" (str "columns-" columns) (when (> (count cards) 25) "large")]}
      (map-indexed (partial card-view state (set linked)) cards)
      (when (seq linked)
        ((thread cards columns) linked))]))
@@ -127,18 +151,19 @@
     :not-a-picture "That file couldn't be opened as a picture. Use a PNG or JPEG."
     "The screenshot couldn't be read. Try again, or type the words in."))
 
-(defn- screenshot-reader [{:keys [status] {:keys [reading? error problems] :as screenshot} :screenshot}]
-  [:div.screenshot
-   [:label {:class ["read" (when (or reading? (not= :ready status)) "waiting")]}
-    (if reading? "Reading…" "Read a screenshot")
-    [:input {:type     "file"
-             :accept   "image/*"
-             :disabled (or reading? (not= :ready status))
-             :on       {:change [:read-screenshot]}}]]
-   [:p {:role "status"}
-    (if (and screenshot (not reading?) (or error problems))
-      (screenshot-text screenshot)
-      "You can also paste a picture or drop it on the page.")]])
+(defn- screenshot-button [{:keys [status] {:keys [reading?]} :screenshot}]
+  (let [waiting? (or reading? (not= :ready status))]
+    [:label {:class ["read" (when waiting? "waiting")]}
+     (if reading? "Reading…" "Read a screenshot")
+     [:input {:type     "file"
+              :accept   "image/*"
+              :disabled waiting?
+              :on       {:change [:read-screenshot]}}]]))
+
+(defn- screenshot-status [{{:keys [reading? error problems] :as screenshot} :screenshot}]
+  (if (and screenshot (not reading?) (or error problems))
+    [:p.screenshot {:role "status"} (screenshot-text screenshot)]
+    [:p.screenshot.tip {:role "status"} "You can also paste a picture or drop it on the page."]))
 
 (defn- filling [{:keys [paste pastes status]}]
   [:div.filling
@@ -159,7 +184,8 @@
     [:span.word clue] [:span.number n]
     [:span.links (str/join ", " (mapv (partial word-at board) intended))]
     (when risk
-      [:span.risk "Closest wrong card: " [:b (word-at board (:card risk))]])]
+      [:span {:class ["risk" (team-colour board (get-in board [:cards (:card risk) :owner]))]}
+       "Risk: " (word-at board (:card risk))])]
    [:button.hide {:type "button" :aria-label (str "Never suggest " clue) :on {:click [:hide-clue clue]}} "Hide"]])
 
 (defn- missing-colours [{:keys [mode cards] :as board}]
@@ -186,9 +212,10 @@
       (str "Bring back " (count hidden) " hidden " (if (= 1 (count hidden)) "clue" "clues"))])])
 
 (defn- guess-item [board {:keys [card share suggested?]}]
-  [:li {:replicant/key card :class (when suggested? "suggested")}
+  [:li {:replicant/key card
+        :class (when suggested? "suggested")
+        :style {:--share (str (* 100 share) "%")}}
    [:span.word (word-at board card)]
-   [:meter {:min 0 :max 1 :value share}]
    [:span.share (str (Math/round (* 100 share)) "%")]])
 
 (defn- guess-panel [{:keys [board result]}]
@@ -197,7 +224,7 @@
     [:section.answers
      [:h2 "Words to guess"]
      [:div.given
-      [:label "Clue" [:input {:value word :autocomplete "off" :on {:input [:set-clue :event/value]}}]]
+      [:label "Clue" [:input {:value word :autocomplete "off" :spellcheck false :enterkeyhint "done" :on {:input [:set-clue :event/value]}}]]
       [:label "Number"
        [:select {:on {:change [:set-count :event/value]}}
         (for [option (conj (into [] (range 10)) :infinity)]
@@ -216,15 +243,23 @@
     :loading [:p.status {:role "status"} "Loading the word data, about 11 MB the first time."]
     :failed  [:p.status {:role "alert"} (str "The word data didn't load (" reason "). Reload the page to try again.")]
     (when-let [unknown (seq (:unknown result))]
-      [:p.status {:role "status"} (str "Not in the word list, so ignored: " (str/join ", " unknown) ".")])))
+      [:p.status.ignored {:role "status"} (str "Not in the word list, so ignored: " (str/join ", " unknown) ".")])))
 
-(defn page [{:keys [board words] :as state}]
-  [:main
-   [:h1 "Codenames helper"]
+(defn page [{:keys [board words settings-open?] :as state}]
+  [:main {:class (when settings-open? "settings-open")}
+   [:header
+    [:h1 "Codenames helper"]
+    [:button {:type          "button"
+              :class         ["game" (team-colour board :mine)]
+              :aria-expanded (str (boolean settings-open?))
+              :aria-controls "settings"
+              :on            {:click [:toggle-settings]}}
+     (game-summary board)]
+    (screenshot-button state)]
    (settings state)
-   [:div.table
+   [:div {:class ["table" (when (empty? (board/in-play board)) "empty")]}
     [:section.play {:aria-label "Board"}
-     (screenshot-reader state)
+     (screenshot-status state)
      (toolbar state)
      (board-view state)
      (filling state)]

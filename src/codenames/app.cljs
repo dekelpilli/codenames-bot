@@ -55,6 +55,7 @@
                           :selected nil
                           :result nil
                           :editing (if (seq unsure) :words :colours)))))
+  (js/window.scrollTo 0 0)
   (when board
     (save! @state)
     (request!)))
@@ -109,6 +110,7 @@
     :set-team    (update-board s board/set-team a)
     :set-size    (update-board s board/resize (parse-long a))
     :set-editing (assoc s :editing a)
+    :toggle-settings (update s :settings-open? not)
     :set-brush   (assoc s :brush a)
     :set-clue    (assoc-in s [:board :clue :word] a)
     :set-count   (assoc-in s [:board :clue :count] (if (= "infinity" a) :infinity (parse-long a)))
@@ -124,7 +126,7 @@
                      (assoc :editing :colours))
     :clear       (update-board s #(board/fill % (repeat (count (:cards %)) "")))))
 
-(def ^:private view-only #{:set-editing :set-brush :select :set-paste})
+(def ^:private view-only #{:toggle-settings :set-editing :set-brush :select :set-paste})
 
 (def ^:private new-board #{:use-paste :deal :clear :set-size})
 

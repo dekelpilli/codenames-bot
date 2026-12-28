@@ -1,0 +1,12 @@
+/.cache/
+/.cpcache/
+/.shadow-cljs/
+/.clj-kondo/
+/.lsp/
+/.nrepl-port
+/node_modules/
+/target/
+/resources/public/js/
+/resources/public/data/
+/resources/public/fonts/
+/.cloudflare/

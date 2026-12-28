@@ -1,0 +1,17 @@
+{:paths   ["src" "resources"]
+ :deps    {org.clojure/clojure {:mvn/version "1.12.0"}}
+ :aliases {:data {:extra-paths ["build"]
+                  :extra-deps  {org.clojure/data.json {:mvn/version "2.5.1"}}
+                  :jvm-opts    ["-Xmx4g"]
+                  :main-opts   ["-m" "codenames.build.data"]}
+           :evaluate {:extra-paths ["build"]
+                      :extra-deps  {org.clojure/data.csv  {:mvn/version "1.1.0"}
+                                    org.clojure/data.json {:mvn/version "2.5.1"}}
+                      :main-opts   ["-m" "codenames.build.evaluate"]}
+           :test {:extra-paths ["test" "build"]
+                  :extra-deps  {org.clojure/data.json {:mvn/version "2.5.1"}
+                                io.github.cognitect-labs/test-runner
+                                {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+                  :main-opts   ["-m" "cognitect.test-runner"]}
+           :cljs {:extra-deps {thheller/shadow-cljs  {:mvn/version "3.7.1"}
+                               no.cjohansen/replicant {:mvn/version "2026.07.1"}}}}}

@@ -1,0 +1,11 @@
+{:deps     {:aliases [:cljs]}
+ :dev-http {8020 "resources/public"}
+ :builds   {:app {:target     :browser
+                  :output-dir "resources/public/js"
+                  :asset-path "/js"
+                  :modules    {:shared {:entries []}
+                               :main   {:init-fn    codenames.app/init
+                                        :depends-on #{:shared}}
+                               :worker {:init-fn    codenames.worker/init
+                                        :depends-on #{:shared}
+                                        :web-worker true}}}}}

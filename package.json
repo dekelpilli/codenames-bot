@@ -1,0 +1,19 @@
+{
+  "name": "codenames-helper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "fonts": "mkdir -p resources/public/fonts && cp node_modules/@fontsource/barlow/files/barlow-latin-400-normal.woff2 node_modules/@fontsource/barlow/files/barlow-latin-600-normal.woff2 node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2 node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2 resources/public/fonts/",
+    "data": "clojure -M:data",
+    "test": "clojure -M:test",
+    "evaluate": "clojure -M:evaluate",
+    "dev": "npm run fonts && shadow-cljs watch app",
+    "build": "npm run fonts && shadow-cljs release app"
+  },
+  "devDependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "cf": "^1.4.0",
+    "shadow-cljs": "^3.7.1"
+  }
+}

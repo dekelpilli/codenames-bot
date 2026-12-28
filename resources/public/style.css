@@ -1,0 +1,122 @@
+@font-face { font-family: Barlow; font-weight: 400; src: url(/fonts/barlow-latin-400-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Barlow; font-weight: 600; src: url(/fonts/barlow-latin-600-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; src: url(/fonts/barlow-condensed-latin-600-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700; src: url(/fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); font-display: swap; }
+
+:root {
+  --wall: #24465a;
+  --wall-deep: #193443;
+  --paper: #f3f6f7;
+  --ink: #14242e;
+  --mist: #c3d3db;
+  --red: #c93b2b;
+  --blue: #1b7fb8;
+  --bystander: #c9a983;
+  --assassin: #23272b;
+  --gold: #e09a1f;
+  --blank: #8fa3ad;
+  --string: #ffe066;
+  --marked: #c93b2b;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--wall); color: var(--paper); font: 400 1rem/1.45 Barlow, sans-serif; }
+main { max-width: 74rem; margin: 0 auto; padding: 1rem; }
+h1 { font: 700 1.75rem/1 "Barlow Condensed", sans-serif; margin: 0 0 1rem; }
+h2 { font: 700 1.5rem/1 "Barlow Condensed", sans-serif; margin: 0 0 .75rem; }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; border-radius: 4px; background: var(--wall-deep); padding: .5rem .75rem; min-height: 2.75rem; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid #ffd84d; outline-offset: 2px; }
+select, textarea, .given input { background: var(--paper); color: var(--ink); border: 0; border-radius: 4px; padding: .5rem; min-height: 2.75rem; }
+
+.settings { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-bottom: 1.25rem; }
+.choice { border: 0; margin: 0; padding: 0; min-width: 0; }
+.choice legend, .size { color: var(--mist); font-size: .9rem; padding: 0; }
+.size { display: grid; align-content: start; }
+.size select { min-width: 4.5rem; }
+.options { display: flex; flex-wrap: wrap; gap: 2px; }
+.options button { border-radius: 0; }
+.options button:first-child { border-radius: 4px 0 0 4px; }
+.options button:last-child { border-radius: 0 4px 4px 0; }
+.options button[aria-pressed=true] { background: var(--paper); color: var(--ink); font-weight: 600; }
+
+.table { display: grid; gap: 1.5rem; }
+.play, .side { min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: .75rem; }
+.brushes { display: flex; flex-wrap: wrap; gap: .375rem; }
+
+.red { --card: var(--red); }
+.blue { --card: var(--blue); }
+.gold { --card: var(--gold); }
+.neutral { --card: var(--bystander); }
+.assassin { --card: var(--assassin); }
+.unknown { --card: var(--blank); }
+.brush { background: var(--card, var(--wall-deep)); }
+.brush.neutral, .brush.gold { color: var(--ink); }
+.brush[aria-pressed=true] { box-shadow: 0 0 0 2px var(--wall), 0 0 0 4px var(--paper); }
+
+.board { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 -3px; }
+.columns-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.columns-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.columns-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.card { margin: 3px; aspect-ratio: 3 / 2; border-radius: 5px; background: var(--card); display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; container-type: inline-size; }
+.card input, .card button { width: 100%; height: 100%; min-height: 0; padding: 38% 4% 4%; border: 0; border-radius: 0; background: transparent; }
+.card input, .card span { font: 700 clamp(.5rem, 15cqi, 1.3rem)/1.05 "Barlow Condensed", sans-serif; text-align: center; color: var(--ink); }
+.card input { background: linear-gradient(var(--paper), var(--paper)) no-repeat center bottom 5% / 92% 56%; }
+.card span { display: grid; place-items: center; height: 100%; background: var(--paper); border-radius: 2px; overflow-wrap: anywhere; }
+.card button:focus-visible, .card input:focus-visible { outline-offset: -3px; }
+.card.revealed { opacity: .38; }
+.card.revealed span { text-decoration: line-through; }
+.card.linked { box-shadow: 0 0 0 3px var(--string); }
+.thread { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.thread polyline { fill: none; stroke: var(--string); stroke-width: 3; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+
+.filling { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; margin-top: 1rem; }
+.filling details { flex: 1 1 14rem; background: var(--wall-deep); border-radius: 4px; padding: .6rem .75rem; }
+.filling summary { cursor: pointer; }
+.filling textarea { display: block; width: 100%; margin: .25rem 0 .5rem; }
+.filling details button { background: var(--paper); color: var(--ink); }
+
+.answers { background: var(--paper); color: var(--ink); border-radius: 6px; padding: 1rem; }
+.answers button { background: #dbe5ea; }
+.answers ol { list-style: none; margin: 0; padding: 0; }
+.answers li { display: flex; align-items: center; border-top: 1px solid #cfdbe1; }
+.answers .hint { margin: .5rem 0; max-width: 34rem; }
+.bold { display: flex; align-items: center; gap: .75rem; margin-bottom: .75rem; }
+.bold input { flex: 1; min-width: 0; accent-color: var(--wall); min-height: 2.75rem; }
+.answers .clue { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; gap: 0 .5rem; text-align: left; background: none; padding: .6rem .5rem; border-radius: 0; }
+.answers .selected .clue { box-shadow: inset 4px 0 0 var(--marked); }
+.clue .word, .clue .number { font: 700 1.4rem/1.15 "Barlow Condensed", sans-serif; }
+.links, .risk { grid-column: 1 / -1; }
+.links { font-weight: 600; }
+.risk { font-size: .9rem; color: #4a5d68; }
+.risk b { font-weight: 600; }
+.answers .hide { background: none; font-size: .9rem; color: #4a5d68; }
+
+.given { display: flex; gap: .75rem; margin-bottom: .75rem; }
+.given label { display: grid; font-size: .9rem; }
+.given label:first-child { flex: 1; min-width: 0; }
+.given input, .given select { background: #dbe5ea; font-size: 1rem; width: 100%; }
+.guesses li { gap: .75rem; padding: .5rem; color: #4a5d68; }
+.guesses .word { flex: 1; min-width: 0; }
+.guesses .suggested { color: var(--ink); font-weight: 600; box-shadow: inset 4px 0 0 var(--marked); }
+.guesses meter { width: 6rem; }
+.guesses .share { width: 3rem; text-align: right; font-variant-numeric: tabular-nums; }
+.status { margin: 0 0 .75rem; }
+
+@media (max-width: 30rem) {
+  main { padding: .75rem; }
+  .settings { gap: .5rem 1rem; }
+  .options button, .brush { padding: .4rem .55rem; }
+  .card input, .card button { padding: 26% 3% 3%; }
+  .card input { background-size: 94% 70%; }
+}
+@media (min-width: 60rem) {
+  .table { grid-template-columns: minmax(0, 1.7fr) minmax(20rem, 1fr); align-items: start; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thread { animation: string .25s ease-out; }
+  @keyframes string { from { opacity: 0; } }
+}

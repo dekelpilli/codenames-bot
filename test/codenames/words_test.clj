@@ -1,0 +1,33 @@
+(ns codenames.words-test
+  (:require [clojure.test :refer [deftest are is testing]]
+            [codenames.words :as words]))
+
+(deftest word-keys
+  (are [in out] (= out (words/word-key in))
+    "STAR" "star"
+    "NEW YORK" "new_york"
+    "ST. PATRICK" "st_patrick"
+    "NICE DAY FOR FISHIN', AIN'T IT?" "nice_day_for_fishin_aint_it"
+    "PALÉ" "palé"))
+
+(deftest clue-validity
+  (let [blocking (words/blocking-parts ["ambulance" "new_york" "baby" "knife" "run" "tooth" "armor" "the_spy_who_came"])]
+    (testing "forms of visible words are rejected"
+      (are [clue] (not (words/clue-allowed? blocking clue))
+        "ambulances" "ambulance" "yorkshire" "babies" "knives" "running" "spying" "teeth" "armour" "armoured"))
+    (testing "malformed clues are rejected"
+      (are [clue] (not (words/clue-allowed? blocking clue))
+        "ice cream" "mp3" "x-ray"))
+    (testing "unrelated words are allowed"
+      (are [clue] (words/clue-allowed? blocking clue)
+        "hospital" "city" "theatre" "cutlery"))))
+
+(deftest covered-words-do-not-block
+  (is (words/clue-allowed? (words/blocking-parts ["star"]) "ambulances")))
+
+(deftest variants
+  (is (words/variants? "orchestra" "orchestral"))
+  (is (words/variants? "sings" "singing"))
+  (is (words/variants? "die" "died"))
+  (is (not (words/variants? "car" "carpet")))
+  (is (not (words/variants? "river" "ocean"))))

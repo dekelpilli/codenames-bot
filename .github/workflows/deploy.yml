@@ -1,0 +1,55 @@
+name: Deploy site to Cloudflare
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: DeLaGuardo/setup-clojure@13.8.0
+        with:
+          cli: latest
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: clojure-${{ hashFiles('deps.edn', 'shadow-cljs.edn') }}
+          restore-keys: clojure-
+      - run: npm ci
+      - run: npm test
+      # The word data needs a 330 MB download, so rebuild it only when its inputs change.
+      - uses: actions/cache@v6
+        id: word-data
+        with:
+          path: resources/public/data
+          key: word-data-${{ hashFiles('data/**', 'build/codenames/build/data.clj', 'src/codenames/words.cljc', 'src/codenames/vectors.cljc') }}
+      - if: steps.word-data.outputs.cache-hit != 'true'
+        run: npm run data
+      - run: npm run build
+      - run: npx cf deploy resources/public
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -6,6 +6,7 @@
     "fonts": "mkdir -p resources/public/fonts && cp node_modules/@fontsource/barlow/files/barlow-latin-400-normal.woff2 node_modules/@fontsource/barlow/files/barlow-latin-600-normal.woff2 node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2 node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2 resources/public/fonts/",
     "data": "clojure -M:data",
     "test": "clojure -M:test",
+    "test:browser": "node test/browser.mjs",
     "evaluate": "clojure -M:evaluate",
     "dev": "npm run fonts && shadow-cljs watch app",
     "build": "npm run fonts && shadow-cljs release app"
@@ -14,6 +15,7 @@
     "@fontsource/barlow": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
     "cf": "^1.4.0",
+    "playwright": "^1.66.1",
     "shadow-cljs": "^3.7.1"
   }
 }

@@ -82,39 +82,29 @@
       [:svg.thread {:viewBox (str "0 0 " columns " " rows) :preserveAspectRatio "none" :aria-hidden "true"}
        [:polyline {:points (points (sort indices))}]])))
 
-(defn- word-size
-  "The largest text, as a percentage of the card's width, that keeps a word inside its card."
-  [word one-line?]
-  (let [letters (count word)
-        longest (if one-line?
-                  letters
-                  (transduce (map count) max 1 (str/split word #"\s+")))]
-    (min (cond
-           one-line? 19
-           (> letters 40) 9
-           (> letters 28) 11
-           (> letters 18) 12.5
-           (> letters 13) 15
-           (str/includes? word " ") 17
-           :else 19)
-         (/ 160 (max 1 longest)))))
+(defn- typing-size
+  "Text size for a word being typed on one line, as a percentage of the card's width."
+  [word]
+  (min 19 (/ 160 (max 1 (count word)))))
 
 (defn- card-view [{:keys [editing board screenshot] :as state} linked i {:keys [word owner revealed?]}]
   (let [brush (active-brush state)]
     [:div {:replicant/key i
-           :style {:--size (str (word-size word (= :words editing)) "cqi")}
            :class ["card"
                    (team-colour board owner)
                    (when revealed? "revealed")
                    (when (contains? linked i) "linked")
                    (when (contains? (:unsure screenshot) i) "unsure")]}
      (if (= :words editing)
-       [:input {:value        word
-                :list         "known-words"
-                :aria-label   (str "Card " (inc i))
-                :autocomplete "off"
-                :spellcheck   false
-                :on           {:input [:set-word i :event/value]}}]
+       [:label.typed
+        [:input {:value        word
+                 :style        {:--size (str (typing-size word) "cqi")}
+                 :list         "known-words"
+                 :aria-label   (str "Card " (inc i))
+                 :autocomplete "off"
+                 :spellcheck   false
+                 :on           {:input [:set-word i :event/value]}}]
+        [:span {:aria-hidden "true"} word]]
        [:button {:type       "button"
                  :aria-label (str (if (str/blank? word) (str "Card " (inc i)) word) ", "
                                   (team-colour board owner) (when revealed? ", guessed"))

@@ -2,6 +2,7 @@
   (:require [cljs.reader :as reader]
             [clojure.string :as str]
             [codenames.board :as board]
+            [codenames.fit :as fit]
             [codenames.ui :as ui]
             [replicant.dom :as r]))
 
@@ -145,12 +146,22 @@
     (if (= :read-screenshot action)
       (do (read-screenshot! (aget (.-files target) 0))
           (set! (.-value target) ""))
-      (->> (mapv #(if (= :event/value %) (.-value target) %) args)
-           (into [action])
-           change!))))
+      (let [caret (when (= :set-word action) (.-selectionStart target))]
+        (->> (mapv #(if (= :event/value %) (.-value target) %) args)
+             (into [action])
+             change!)
+        ;; Capitalising the word moves the caret to the end.
+        (when caret
+          (.setSelectionRange target caret caret))))))
 
 (defn- render! [s]
-  (r/render (js/document.getElementById "app") (ui/page s)))
+  (r/render (js/document.getElementById "app") (ui/page s))
+  (fit/fit-words! false))
+
+(defn- keep-words-fitted! []
+  (-> (js/ResizeObserver. #(fit/fit-words! false))
+      (.observe (js/document.getElementById "app")))
+  (.addEventListener js/document.fonts "loadingdone" #(fit/fit-words! true)))
 
 (defn ^:dev/after-load refresh []
   (render! @state))
@@ -160,6 +171,7 @@
   (some->> (restore) (reset! state))
   (add-watch state ::render (fn [_ _ _ s] (render! s)))
   (render! @state)
+  (keep-words-fitted!)
   (listen-for-pictures!)
   (reset! worker (doto (js/Worker. "/js/worker.js")
                    (.addEventListener "message" #(-> (.-data %) reader/read-string receive!)))))

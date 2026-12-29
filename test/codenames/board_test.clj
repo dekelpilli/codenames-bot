@@ -2,6 +2,10 @@
   (:require [clojure.test :refer [deftest is testing]]
             [codenames.board :as board]))
 
+(deftest layouts-match-the-app
+  (doseq [[columns rows] [[4 4] [5 4] [5 5] [6 5] [6 6] [7 6] [7 7]]]
+    (is (= columns (board/layouts (* columns rows))) (str columns "x" rows))))
+
 (deftest changing-team-keeps-colours
   (let [b (-> (board/blank 20)
               (board/paint 0 :mine)

@@ -63,11 +63,14 @@ select, textarea, .given input { background: var(--paper); color: var(--ink); bo
 .columns-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .columns-7 { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .card { margin: 3px; aspect-ratio: 3 / 2; border-radius: 6px; background: var(--card); overflow: hidden; container-type: inline-size; }
-.card input, .card button { display: block; width: 100%; height: 100%; min-height: 0; padding: 22% 4% 4%; border: 0; border-radius: 0; background: transparent; }
-.card input, .card span { font: 700 clamp(.5rem, var(--size), 1.6rem)/1.05 "Barlow Condensed", sans-serif; text-align: center; color: var(--ink); }
-.card input { background: linear-gradient(var(--paper), var(--paper)) no-repeat center bottom 5% / 92% 66%; }
+.card input, .card button, .typed { display: block; width: 100%; height: 100%; min-height: 0; padding: 22% 4% 4%; border: 0; border-radius: 0; background: transparent; }
+.card input, .card span { font: 700 1rem/1.05 "Barlow Condensed", sans-serif; text-align: center; color: var(--ink); }
+.typed { position: relative; cursor: text; }
+.card input { position: absolute; inset: 0; font-size: clamp(.5rem, var(--size), 1.6rem); opacity: 0; }
+.card input:focus { opacity: 1; }
+.card input:focus + span { color: transparent; }
 .card input::-webkit-calendar-picker-indicator { display: none !important; }
-.card span { display: grid; place-items: center; height: 100%; padding: 0 3%; background: var(--paper); border-radius: 3px; overflow-wrap: anywhere; }
+.card span { display: grid; place-items: safe center; height: 100%; padding: 0 3%; background: var(--paper); border-radius: 3px; overflow: hidden; }
 .card button:focus-visible, .card input:focus-visible { outline-offset: -3px; }
 .card.revealed { opacity: .38; }
 .card.revealed span { text-decoration: line-through; }
@@ -150,8 +153,7 @@ select, textarea, .given input { background: var(--paper); color: var(--ink); bo
   .board { margin: 0 -2px; }
   .columns-4 .card, .columns-5 .card { aspect-ratio: 4 / 3; }
   .columns-6 .card, .columns-7 .card { aspect-ratio: 1; }
-  .card input, .card button { padding: 14% 3% 3%; }
-  .card input { background-size: 94% 78%; background-position: center bottom 12%; }
+  .card input, .card button, .typed { padding: 14% 3% 3%; }
 }
 @media (max-width: 22.5rem) {
   h1 { font-size: 1.15rem; }

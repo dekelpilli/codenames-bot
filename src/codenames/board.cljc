@@ -3,8 +3,8 @@
   (:require [clojure.string :as str]))
 
 (def layouts
-  "Board size to column count."
-  (array-map 16 4, 20 5, 25 5, 30 5, 36 6, 42 6, 49 7))
+  "Board size to column count. The app names boards by columns then rows, e.g. 6x5."
+  (array-map 16 4, 20 5, 25 5, 30 6, 36 6, 42 7, 49 7))
 
 (def blank-card
   {:word "" :owner :unknown :revealed? false})

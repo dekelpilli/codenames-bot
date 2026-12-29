@@ -30,6 +30,16 @@
     (contains? maybe card-key) :maybe
     :else :no))
 
+(defn overlap
+  "How alike two traits are on this board, from 0 to 1: the share of the cards fitting either that fit both."
+  [card-keys a b]
+  (let [fitting (fn [{:keys [yes]}] (into #{} (filter yes) card-keys))
+        either  (into (fitting a) (fitting b))
+        both    (filterv (fitting a) (fitting b))]
+    (if (seq either)
+      (/ (count both) (count either) 1.0)
+      0.0)))
+
 (defn for-clue
   "The trait a clue names, if any."
   [traits clue]

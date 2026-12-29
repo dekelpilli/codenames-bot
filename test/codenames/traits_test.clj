@@ -1,5 +1,6 @@
 (ns codenames.traits-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is testing]]
             [codenames.scoring :as scoring]
             [codenames.traits :as traits]))
 
@@ -28,6 +29,27 @@
     (is (= [:yes :no] (mapv (partial traits/fit rhyming) ["cat" "rome"])))
     (is (= places (traits/for-clue [places rhyming] " Place ")))
     (is (nil? (traits/for-clue [places rhyming] "planet")))))
+
+(deftest compares-traits-on-a-board
+  (let [animals    {:yes #{"cat" "ant" "bat"}}
+        quadrupeds {:yes #{"cat"}}
+        places     {:yes #{"rome"}}]
+    (is (= 1.0 (traits/overlap ["cat" "rome"] animals quadrupeds)))
+    (is (= 0.5 (traits/overlap ["cat" "ant" "rome"] animals quadrupeds)))
+    (is (= 0.0 (traits/overlap ["cat" "rome"] animals places)))
+    (is (= 0.0 (traits/overlap ["bored"] animals places)))))
+
+(deftest tags-creatures
+  (let [data (-> (slurp "data/traits.edn") edn/read-string)
+        fits (fn [trait card] (traits/fit (-> (data trait) (update :yes set) (update :maybe set)) card))]
+    (doseq [undead ["SPIRIT" "MUMMY" "ZOMBIE" "GHOST"]]
+      (is (= :no (fits :alive undead)))
+      (is (= :yes (fits :beings undead))))
+    (is (= [:maybe :yes] [(fits :creatures "LAWYER") (fits :beings "LAWYER")]))
+    (is (= [:yes :no] [(fits :invertebrate "SPIDER") (fits :vertebrate "SPIDER")]))
+    (is (= [:yes :no] [(fits :quadruped "HORSE") (fits :quadruped "EAGLE")]))
+    (testing "no two traits answer to the same clue"
+      (is (apply distinct? (mapcat :clues (vals data)))))))
 
 (defn- rank [owners fits & {:keys [allowed?] :or {allowed? (constantly true)}}]
   (scoring/rank-clues {:strengths  (mapv (fn [_] (double-array 1)) owners)

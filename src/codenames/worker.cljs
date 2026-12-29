@@ -176,7 +176,7 @@
                     (and (allowed? (:clue trait))
                          (not-any? #(= :yes (traits/fit trait %)) avoid))))}))
 
-(defn- suggest-clues [{:keys [cards mode] :as state} {:keys [boldness hidden traits?]}]
+(defn- suggest-clues [{:keys [cards mode] :as state} {:keys [boldness hidden]}]
   (let [{:keys [table clues clue-start suggestable names associated rhymes]} @model
         {:keys [known unknown] visible :keys} (playable state)
         blocking (words/blocking-parts visible)
@@ -187,7 +187,7 @@
                        known)
         card     (comp first known)
         owners   (mapv #(get-in cards [(first %) :owner]) known)
-        traits   (if traits? (traits/on-board (:traits @model) rhymes (mapv second known)) [])
+        traits   (traits/on-board (:traits @model) rhymes (mapv second known))
         trait    (fn [i] (when (>= i suggestable) (nth traits (- i suggestable))))
         word     (fn [i] (or (:clue (trait i)) (aget clues i)))
         allowed? (fn [clue]
@@ -207,9 +207,13 @@
                                          (allowed? (aget clues i))))
                       :linked?    linked
                       :variants?  #(words/variants? (word %1) (word %2))
-                      :similarity #(if (or (trait %1) (trait %2))
-                                     0.0
-                                     (vectors/similarity table (+ clue-start %1) (+ clue-start %2)))
+                      :similarity (fn [a b]
+                                     (let [trait-a (trait a)
+                                           trait-b (trait b)]
+                                       (cond
+                                         (and trait-a trait-b) (traits/overlap (mapv second known) trait-a trait-b)
+                                         (or trait-a trait-b)  0.0
+                                         :else                 (vectors/similarity table (+ clue-start a) (+ clue-start b)))))
                       :traits     (trait-clues traits known owners allowed?)
                       :options    {:boldness  boldness
                                    :min-count (if (= :scenario mode) 2 1)}})

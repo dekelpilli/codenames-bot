@@ -185,7 +185,7 @@
       (empty? owners) "Type or paste the words on the board, then colour the cards."
       (not (owners :mine)) (str "Colour " (if (= :scenario mode) "the gold" "your team's") " cards to get clues."))))
 
-(defn- clue-panel [{:keys [board boldness traits? hidden result] :as state}]
+(defn- clue-panel [{:keys [board boldness hidden result] :as state}]
   [:section.answers
    [:h2 "Clues to give"]
    [:label.bold
@@ -193,9 +193,6 @@
     [:input {:type  "range" :min 0 :max 100 :value (Math/round (* 100 boldness)) :aria-label "How bold the clues should be"
              :on    {:input [:set-bold :event/value]}}]
     [:span "Bold"]]
-   [:label.traits
-    [:input {:type "checkbox" :checked (boolean traits?) :on {:change [:toggle-traits]}}]
-    "Include clues like “places” or “plural”"]
    (if-let [hint (missing-colours board)]
      [:p.hint hint]
      (if (empty? (:clues result))

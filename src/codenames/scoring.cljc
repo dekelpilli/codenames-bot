@@ -18,6 +18,10 @@
   "People follow a clue less reliably after their first pick."
   0.6)
 
+(def ^:private later-trait-scale
+  "Every card with a trait fits as well as the first."
+  1.0)
+
 (defn strength
   "How strongly a clue points at a card. `z` is their similarity in standard deviations above the
   card's typical similarity, which stops cards that resemble everything from looking related.
@@ -38,6 +42,20 @@
     (dotimes [i n]
       (aset out i (double (- (aget row i) (if (known? i) 0.0 doubt)))))
     out))
+
+;; How strongly a clue that names a trait, such as "places", points at cards that have it. Fitted to
+;; the 482 turns people played with such a clue.
+(def ^:private fitting-strength 6.0)
+(def ^:private arguable-strength 3.0)
+
+(defn trait-strength
+  "How strongly a clue that names a trait points at a card. `fit` is :yes, :maybe or :no, and
+  `ordinary` is the strength of the same word as a normal clue."
+  [fit ordinary]
+  (case fit
+    :yes   (max fitting-strength ordinary)
+    :maybe (max arguable-strength ordinary)
+    :no    ordinary))
 
 (def ^:private nodes
   "Gauss-Legendre points and weights on the interval 0 to 1."
@@ -157,11 +175,11 @@
 (defn- best-count
   "The most valuable number of cards for one clue, as [value clue count chance top], or nil.
   `top` is the clue's strength for its closest card."
-  [j ^doubles chances first-pick top cost min-count]
+  [j ^doubles chances first-pick top cost min-count max-count]
   (let [correction (/ first-pick (aget chances 0))
         rare       (rarity j)]
     (loop [k 0 expected 0.0 best nil]
-      (if (= k (alength chances))
+      (if (or (= k (alength chances)) (= k max-count))
         best
         (let [chance   (* correction (aget chances k))
               expected (+ expected chance)
@@ -176,8 +194,13 @@
                    best)))))))
 
 (defn- score-clues
-  "The best count for each worthwhile clue, as [value clue count chance top]."
-  [strengths owners clue-count {:keys [boldness min-count]} required-first-pick]
+  "The best count for each worthwhile clue, as [value clue count chance top].
+  `later-scale` is how reliably people follow a clue after their first pick, compared with that pick,
+  and `max-count` takes a clue and gives the most cards it can be for."
+  [strengths owners clue-count
+   {:keys [boldness min-count later-scale max-count]
+    :or   {later-scale later-pick-scale max-count (constantly most-cards)}}
+   required-first-pick]
   (let [cost-of     (costs boldness)
         mine        (into [] (keep-indexed #(when (= :mine %2) (nth strengths %1))) owners)
         others      (into [] (keep-indexed #(when-let [cost (cost-of %2)] [(nth strengths %1) cost])) owners)
@@ -203,7 +226,7 @@
                             (/ (* lapse own-count) n))]
           (if (< first-pick required-first-pick)
             (recur (inc j) scored)
-            (let [total (weights! column later-pick-scale top weights)
+            (let [total (weights! column later-scale top weights)
                   extra (noise total n)
                   wrong (+ (- total (sum-first weights own-count))
                            (* extra (- n own-count)))
@@ -212,7 +235,7 @@
                 (aset own i (double (+ extra (aget weights i)))))
               (streaks! own own-count wrong dist chances)
               (recur (inc j)
-                     (if-let [best (best-count j chances first-pick top cost min-count)]
+                     (if-let [best (best-count j chances first-pick top cost min-count (max-count j))]
                        (conj! scored best)
                        scored)))))))))
 
@@ -306,14 +329,40 @@
                                           max (- (similarity clue (:clue other)) distinct-enough)))))
                      candidates))))))
 
+(def ^:private fewest-for-trait
+  "The fewest own cards a clue that names a trait may be for."
+  2)
+
+(defn- score-traits
+  "Scores clues that name a trait, as candidates numbered from `clue-count` up."
+  [{:keys [strengths allowed?] n :count} owners clue-count options]
+  (let [own     (into [] (keep-indexed #(when (= :mine %2) (nth strengths %1))) owners)
+        fitting (fn [j]
+                  (count (filterv #(<= fitting-strength (aget ^doubles % j)) own)))
+        options (-> (update options :min-count max fewest-for-trait)
+                    (assoc :max-count fitting :later-scale later-trait-scale))]
+    (into []
+          (comp (filter (comp allowed? second))
+                (map (partial describe strengths owners))
+                (map (fn [{:keys [risk] :as clue}]
+                       (cond-> (update clue :clue + clue-count)
+                         (not (pos? (:strength risk 0.0))) (assoc :risk nil)))))
+          (when (pos? n)
+            (score-clues strengths owners n options least-first-pick)))))
+
+(defn- candidate [suggestion]
+  (assoc suggestion :target (into #{} (:intended suggestion)) :repetition 0.0))
+
 (defn rank-clues
   "Ranks clues for a spymaster by the expected value of the turn.
   `strengths` holds one array per card in play, indexed by clue with the commonest clues first;
   `owners` is parallel to it. `allowed?` takes a clue index, as does `linked?`,
   which says whether it is a listed association of an own card. `variants?` takes two, and only the
-  better of two variants is kept. `similarity` takes two and is used to vary the ideas offered."
-  [{:keys [strengths owners clue-count allowed? linked? variants? similarity options]
-    :or   {linked? (constantly false) similarity (constantly 0.0)}}]
+  better of two variants is kept. `similarity` takes two and is used to vary the ideas offered.
+  `traits` holds the `:strengths`, `:count` and `:allowed?` of clues that name a trait, which are
+  numbered from `clue-count` up in the results."
+  [{:keys [strengths owners clue-count allowed? linked? variants? similarity traits options]
+    :or   {linked? (constantly false) similarity (constantly 0.0) traits {:count 0}}}]
   (let [{:keys [limit] :as options} (merge defaults options)]
     (->> (worthwhile-clues strengths owners clue-count options)
          (compare-singles allowed? linked?)
@@ -321,8 +370,8 @@
          (into []
                (comp (filter (comp allowed? second))
                      (take most-considered)
-                     (map (partial describe strengths owners))
-                     (map #(assoc % :target (into #{} (:intended %)) :repetition 0.0))))
+                     (map (comp candidate (partial describe strengths owners)))))
+         (into (mapv candidate (score-traits traits owners clue-count options)))
          (spread-out limit variants? similarity))))
 
 (def ^:private related

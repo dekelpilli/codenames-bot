@@ -96,12 +96,15 @@ select, textarea, .given input { background: var(--paper); color: var(--ink); bo
 .answers .hint { margin: .5rem 0; max-width: 34rem; }
 .bold { display: flex; align-items: center; gap: .75rem; margin-bottom: .25rem; }
 .bold input { flex: 1; min-width: 0; accent-color: var(--wall); min-height: 2.75rem; }
+.traits { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; }
+.traits input { width: 1.2rem; height: 1.2rem; accent-color: var(--wall); }
 .answers .clue { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .75rem; text-align: left; background: none; padding: .5rem; border-radius: 0; }
 .answers .selected { background: var(--lit); }
 .clue .word, .clue .number { font: 700 1.5rem/1.15 "Barlow Condensed", sans-serif; }
 .clue .number { flex: 1; margin-left: -.375rem; }
 .links { flex: 0 1 auto; order: 1; font-weight: 600; }
 .clue::after { content: ""; flex-basis: 100%; }
+.about { order: 1; flex-basis: 100%; font-size: .9rem; }
 .risk { order: 1; font-size: .9rem; color: #4a5d68; }
 .risk::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .35em; border-radius: 2px; background: var(--card); }
 .answers .hide { background: none; font-size: .9rem; color: #4a5d68; }

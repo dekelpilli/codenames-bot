@@ -10,6 +10,7 @@
 (def ^:private initial
   {:board    (board/blank 25)
    :boldness 0.5
+   :traits?  true
    :hidden   #{}
    :editing  :words
    :brush    :mine
@@ -22,7 +23,7 @@
 (defonce ^:private screenshot-id (atom 0))
 
 (defn- save! [s]
-  (->> (select-keys s [:board :boldness :hidden :editing :brush])
+  (->> (select-keys s [:board :boldness :traits? :hidden :editing :brush])
        pr-str
        (.setItem js/localStorage storage-key)))
 
@@ -38,10 +39,10 @@
   (reset! pending
           (js/setTimeout
             (fn []
-              (let [{:keys [board boldness hidden]} @state]
+              (let [{:keys [board boldness traits? hidden]} @state]
                 (->> {:id      (swap! request-id inc)
                       :state   board
-                      :options {:boldness boldness :hidden hidden}}
+                      :options {:boldness boldness :traits? traits? :hidden hidden}}
                      pr-str
                      (.postMessage @worker))))
             80)))
@@ -115,6 +116,7 @@
     :set-clue    (assoc-in s [:board :clue :word] a)
     :set-count   (assoc-in s [:board :clue :count] (if (= "infinity" a) :infinity (parse-long a)))
     :set-bold    (assoc s :boldness (/ (parse-long a) 100))
+    :toggle-traits (update s :traits? not)
     :hide-clue   (update s :hidden conj a)
     :unhide-all  (assoc s :hidden #{})
     :select      (assoc s :selected (when-not (= a (:selected s)) a))

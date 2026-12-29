@@ -178,10 +178,11 @@
 (defn- word-at [board i]
   (get-in board [:cards i :word]))
 
-(defn- clue-item [{:keys [board selected]} {:keys [clue intended risk] n :count}]
+(defn- clue-item [{:keys [board selected]} {:keys [clue about intended risk] n :count}]
   [:li {:replicant/key clue :class (when (= clue selected) "selected")}
    [:button.clue {:type "button" :aria-pressed (str (= clue selected)) :on {:click [:select clue]}}
     [:span.word clue] [:span.number n]
+    (when about [:span.about about])
     [:span.links (str/join ", " (mapv (partial word-at board) intended))]
     (when risk
       [:span {:class ["risk" (team-colour board (get-in board [:cards (:card risk) :owner]))]}
@@ -194,7 +195,7 @@
       (empty? owners) "Type or paste the words on the board, then colour the cards."
       (not (owners :mine)) (str "Colour " (if (= :scenario mode) "the gold" "your team's") " cards to get clues."))))
 
-(defn- clue-panel [{:keys [board boldness hidden result] :as state}]
+(defn- clue-panel [{:keys [board boldness traits? hidden result] :as state}]
   [:section.answers
    [:h2 "Clues to give"]
    [:label.bold
@@ -202,6 +203,9 @@
     [:input {:type  "range" :min 0 :max 100 :value (Math/round (* 100 boldness)) :aria-label "How bold the clues should be"
              :on    {:input [:set-bold :event/value]}}]
     [:span "Bold"]]
+   [:label.traits
+    [:input {:type "checkbox" :checked (boolean traits?) :on {:change [:toggle-traits]}}]
+    "Include clues like “places” or “plural”"]
    (if-let [hint (missing-colours board)]
      [:p.hint hint]
      (if (empty? (:clues result))
@@ -220,7 +224,7 @@
 
 (defn- guess-panel [{:keys [board result]}]
   (let [{:keys [word] n :count} (:clue board)
-        {:keys [guesses unknown-clue?]} result]
+        {:keys [guesses unknown-clue? about]} result]
     [:section.answers
      [:h2 "Words to guess"]
      [:div.given
@@ -233,6 +237,8 @@
      (cond
        unknown-clue? [:p.hint "That clue isn't in the word list. Check the spelling, or try a similar word."]
        (seq guesses) (list
+                       (when about
+                         [:p.hint (str "Words that fit come first: " about ".")])
                        (when (= 0 n)
                          [:p.hint "Zero means none of your words fit, so these are ordered from least related."])
                        [:ol.guesses (map (partial guess-item board) guesses)])

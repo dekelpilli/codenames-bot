@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [codenames.board :as board]
             [codenames.scoring :as scoring]
+            [codenames.traits :as traits]
             [codenames.vectors :as vectors]
             [codenames.vision.screen :as screen]
             [codenames.words :as words]))
@@ -22,6 +23,17 @@
 (defn- card-words [^js vocab]
   (mapv (fn [^js card] (.-word card)) (.-cards vocab)))
 
+(defn- read-traits [^js vocab keys]
+  (let [card-keys (fn [indices] (into #{} (map keys) indices))]
+    (mapv (fn [^js trait]
+            {:id    (.-id trait)
+             :clue  (aget (.-clues trait) 0)
+             :clues (into #{} (.-clues trait))
+             :about (.-about trait)
+             :yes   (card-keys (.-yes trait))
+             :maybe (card-keys (.-maybe trait))})
+          (.-traits vocab))))
+
 (defn- build-model [^js vocab buffer]
   (let [cards (card-words vocab)
         clues (.-clues vocab)]
@@ -35,6 +47,8 @@
      :phrases     (into {} (map (fn [^js card] [(words/word-key (.-word card)) (into #{} (.-phrases card))])) (.-cards vocab))
      :doubts      (into {} (keep (fn [^js card] (when-let [doubt (.-doubt card)] [(words/word-key (.-word card)) doubt]))) (.-cards vocab))
      :associated  (into {} (map (fn [^js card] [(words/word-key (.-word card)) (into #{} (.-associated card))])) (.-cards vocab))
+     :traits      (read-traits vocab (mapv words/word-key cards))
+     :rhymes      (into {} (keep (fn [^js card] (when-let [rhymes (.-rhymes card)] [(words/word-key (.-word card)) (mapv vec rhymes)]))) (.-cards vocab))
      :rows        (merge (index-by identity (count cards) clues)
                          (index-by words/word-key 0 cards))
      :clue-rows   (index-by identity (count cards) clues)}))
@@ -142,8 +156,28 @@
      :unknown (into [] (comp (remove (comp rows second)) (map #(get-in cards [(first %) :word]))) keyed)
      :keys    (mapv second keyed)}))
 
-(defn- suggest-clues [{:keys [cards mode] :as state} {:keys [boldness hidden]}]
-  (let [{:keys [table clues clue-start suggestable names associated]} @model
+(defn- trait-strength
+  "How strongly a clue points at a card when it names a trait."
+  [trait clue-row k]
+  (scoring/trait-strength (traits/fit trait k) (if clue-row (strength clue-row k) 0.0)))
+
+(defn- trait-clues
+  "What the scorer needs to know about clues that name a trait."
+  [traits known owners allowed?]
+  (let [{:keys [clue-rows]} @model
+        avoid (into [] (keep-indexed (fn [i owner] (when (= :assassin owner) (second (nth known i))))) owners)]
+    {:count     (count traits)
+     :strengths (mapv (fn [[_ k]]
+                        (->> (mapv (fn [{:keys [clue] :as trait}] (trait-strength trait (clue-rows clue) k)) traits)
+                             double-array))
+                      known)
+     :allowed?  (fn [i]
+                  (let [trait (nth traits i)]
+                    (and (allowed? (:clue trait))
+                         (not-any? #(= :yes (traits/fit trait %)) avoid))))}))
+
+(defn- suggest-clues [{:keys [cards mode] :as state} {:keys [boldness hidden traits?]}]
+  (let [{:keys [table clues clue-start suggestable names associated rhymes]} @model
         {:keys [known unknown] visible :keys} (playable state)
         blocking (words/blocking-parts visible)
         fitting  (into #{} (mapcat (comp associated second)) known)
@@ -151,7 +185,14 @@
                        (comp (filter #(= :mine (get-in cards [(first %) :owner])))
                              (mapcat (comp associated second)))
                        known)
-        card     (comp first known)]
+        card     (comp first known)
+        owners   (mapv #(get-in cards [(first %) :owner]) known)
+        traits   (if traits? (traits/on-board (:traits @model) rhymes (mapv second known)) [])
+        trait    (fn [i] (when (>= i suggestable) (nth traits (- i suggestable))))
+        word     (fn [i] (or (:clue (trait i)) (aget clues i)))
+        allowed? (fn [clue]
+                   (and (not (contains? hidden clue))
+                        (words/clue-allowed? blocking clue)))]
     {:unknown unknown
      :clues   (->> (scoring/rank-clues
                      {:strengths  (mapv (fn [[i k]]
@@ -159,33 +200,43 @@
                                             (own-strength-row! k)
                                             (strength-row! k)))
                                         known)
-                      :owners     (mapv #(get-in cards [(first %) :owner]) known)
+                      :owners     owners
                       :clue-count suggestable
                       :allowed?   (fn [i]
-                                    (let [clue (aget clues i)]
-                                      (and (not (contains? hidden clue))
-                                           (or (not (names i)) (fitting i))
-                                           (words/clue-allowed? blocking clue))))
+                                    (and (or (not (names i)) (fitting i))
+                                         (allowed? (aget clues i))))
                       :linked?    linked
-                      :variants?  #(words/variants? (aget clues %1) (aget clues %2))
-                      :similarity #(vectors/similarity table (+ clue-start %1) (+ clue-start %2))
+                      :variants?  #(words/variants? (word %1) (word %2))
+                      :similarity #(if (or (trait %1) (trait %2))
+                                     0.0
+                                     (vectors/similarity table (+ clue-start %1) (+ clue-start %2)))
+                      :traits     (trait-clues traits known owners allowed?)
                       :options    {:boldness  boldness
                                    :min-count (if (= :scenario mode) 2 1)}})
                    (mapv (fn [suggestion]
-                           (-> (update suggestion :clue #(aget clues %))
+                           (-> (assoc suggestion :about (:about (trait (:clue suggestion))))
+                               (update :clue word)
                                (update :intended (partial mapv card))
                                (update :risk #(some-> % (update :card card)))))))}))
 
 (defn- suggest-guesses [{:keys [clue] :as state}]
-  (let [{:keys [rows clue-rows]} @model
+  (let [{:keys [rows clue-rows rhymes]} @model
         {:keys [known unknown]} (playable state)
         clue-key (words/word-key (:word clue))
-        clue-row (or (clue-rows clue-key) (rows clue-key))]
+        clue-row (or (clue-rows clue-key) (rows clue-key))
+        trait    (-> (traits/on-board (:traits @model) rhymes (mapv second known))
+                     (traits/for-clue clue-key))]
     (cond
       (str/blank? clue-key) {:unknown unknown}
-      (nil? clue-row)       {:unknown unknown :unknown-clue? true}
+      (not (or trait clue-row)) {:unknown unknown :unknown-clue? true}
       :else                 {:unknown unknown
-                             :guesses (-> (into {} (map (fn [[i k]] [i (strength clue-row k)])) known)
+                             :about   (:about trait)
+                             :guesses (-> (into {}
+                                                (map (fn [[i k]]
+                                                       [i (if trait
+                                                            (trait-strength trait clue-row k)
+                                                            (strength clue-row k))]))
+                                                known)
                                           (scoring/rank-guesses (board/picks-left state)))})))
 
 (defn- handle! [{:keys [id state options]}]

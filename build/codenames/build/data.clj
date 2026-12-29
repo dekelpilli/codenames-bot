@@ -18,7 +18,10 @@
     :sha256 "90e57611eb71077ada9fd0b011fd0206de8ec13d035aced40b81b1a4d549c6a2"}
    "en_50k.txt"
    {:url    "https://raw.githubusercontent.com/hermitdave/FrequencyWords/072bbed282316a23651aa7068c7173aa7898cf80/content/2018/en/en_50k.txt"
-    :sha256 "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458"}})
+    :sha256 "5351ff405b1126ef555791dd4d9798a48e3e9a501a9fc481a9da957752cfb458"}
+   "cmudict.dict"
+   {:url    "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict"
+    :sha256 "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22"}})
 
 (def ^:private dims 300)
 (def ^:private suggestable-rank 20000)
@@ -194,6 +197,52 @@
     (when (some seq (vals problems))
       (throw (ex-info "data/associations.edn has unknown words, or clues blocked by their own card" problems)))))
 
+(defn- rhyme
+  "The [ending onset] of a pronunciation: the sound from its last stressed vowel on, and the sound
+  before that."
+  [sounds]
+  (let [start (->> (range (count sounds))
+                   (filterv #(re-find #"[12]$" (nth sounds %)))
+                   peek)]
+    (when start
+      [(->> (subvec sounds start)
+            (mapv #(str/replace % #"\d" ""))
+            (str/join " "))
+       (nth sounds (dec start) "")])))
+
+(defn- read-rhymes
+  "A map of word to the distinct ways it can rhyme, for the `wanted` words."
+  [file wanted]
+  (-> (reduce (fn [rhymes line]
+                (let [[word & sounds] (-> (str/replace line #" #.*" "") (str/split #" "))
+                      word (str/replace word #"\(\d+\)$" "")
+                      r    (when (wanted word) (rhyme (vec sounds)))]
+                  (cond-> rhymes r (update word (fnil conj #{}) r))))
+              {}
+              (read-lines file))
+      (update-vals vec)))
+
+(defn- read-traits
+  "The clues that name a trait, each with the indices of the cards that fit it and might fit it."
+  [file cards]
+  (let [card-index (into {} (map-indexed (fn [i {:keys [word]}] [word i])) cards)
+        traits     (-> (slurp file) edn/read-string)
+        problems   (into {}
+                         (keep (fn [[id {:keys [yes maybe]}]]
+                                 (let [all (into yes maybe)
+                                       bad (into (filterv (complement card-index) all)
+                                                 (comp (filter #(< 1 (val %))) (map key))
+                                                 (frequencies all))]
+                                   (when (seq bad) [id bad]))))
+                         traits)]
+    (when (seq problems)
+      (throw (ex-info "data/traits.edn has unknown or repeated cards" problems)))
+    (mapv (fn [[id trait]]
+            (-> (update trait :yes (partial mapv card-index))
+                (update :maybe (partial mapv card-index))
+                (assoc :id (name id))))
+          traits)))
+
 (defn- quantise [^floats v]
   (let [largest (areduce v i m 0.0 (max m (Math/abs (aget v i))))
         out     (byte-array dims)]
@@ -244,6 +293,8 @@
         associations (read-word-lists "data/associations.edn")
         associated   (into #{} cat (vals associations))
         cards        (read-cards)
+        rhymes       (read-rhymes (cached-source "cmudict.dict")
+                                  (into #{} (map (comp str/lower-case :word)) cards))
         card-keys    (into #{} (map (comp words/word-key :word)) cards)
         candidates   (ranked-clues spoken web-ranks)
         wanted       (-> (into card-keys (map first) candidates)
@@ -276,9 +327,11 @@
       {:data  data
        :vocab {:dims        dims
                :cards       (with-links (mapv (fn [card]
-                                                (let [d (doubt vectors descriptions card)]
+                                                (let [d (doubt vectors descriptions card)
+                                                      r (rhymes (str/lower-case (:word card)))]
                                                   (cond-> card
-                                                    d (assoc :doubt d))))
+                                                    d (assoc :doubt d)
+                                                    r (assoc :rhymes r))))
                                               cards)
                                         (vectors/table data dims (/ (alength data) dims))
                                         (count suggestable)
@@ -286,6 +339,7 @@
                                         phrases
                                         associations)
                :clues       clues
+               :traits      (read-traits "data/traits.edn" cards)
                :names       (into [] (keep-indexed (fn [i [word]] (when (person? word) i))) suggestable)
                :suggestable (count suggestable)}})))
 
